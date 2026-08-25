@@ -1,0 +1,17 @@
+{
+  "name": "virtual-studio",
+  "version": "1.0.0",
+  "description": "虛擬攝影棚 — Ray Tracing 打光模擬",
+  "private": true,
+  "scripts": {
+    "start": "node start.js",
+    "serve": "node serve.js",
+    "build": "node build.js"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.1",
+    "three": "0.168.0",
+    "three-gpu-pathtracer": "0.0.23",
+    "three-mesh-bvh": "0.7.8"
+  }
+}

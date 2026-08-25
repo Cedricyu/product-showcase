@@ -1,0 +1,10 @@
+node_modules/
+dist/
+
+# 建置產物：7.6 MB，由 npm run build 產生，不進版控
+standalone.html
+
+# 第三方模型檔（授權未確認，見 models/README.md）
+models/*.glb
+models/*.gltf
+models/*.bin
