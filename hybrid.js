@@ -26,10 +26,12 @@ import {
 const GBUFFER_VERT = /* glsl */`
   out vec3 vWorldPos;
   out vec3 vWorldNormal;
+  out vec2 vUv;
   void main() {
     vec4 wp = modelMatrix * vec4(position, 1.0);
     vWorldPos = wp.xyz;
     vWorldNormal = normalize(mat3(modelMatrix) * normal);
+    vUv = uv;
     gl_Position = projectionMatrix * viewMatrix * wp;
   }`;
 
@@ -37,18 +39,58 @@ const GBUFFER_FRAG = /* glsl */`
   precision highp float;
   in vec3 vWorldPos;
   in vec3 vWorldNormal;
+  in vec2 vUv;
   uniform vec3 uAlbedo;
   uniform float uRoughness;
   uniform float uMetalness;
+  uniform sampler2D uMap;
+  uniform sampler2D uRoughnessMap;
+  uniform sampler2D uMetalnessMap;
+  uniform sampler2D uNormalMap;
+  uniform vec4 uHasMap;        // x=基礎色 y=粗糙度 z=金屬度 w=法線
+  uniform vec2 uNormalScale;
+  uniform float uMapIsSRGB;
   layout(location = 0) out vec4 gAlbedo;
   layout(location = 1) out vec4 gNormal;
   layout(location = 2) out vec4 gPosition;
+
+  vec3 srgbToLinear(vec3 c) {
+    return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c));
+  }
+
+  // 用螢幕空間導數推出切線座標系，這樣不需要模型帶 tangent 屬性
+  vec3 perturbNormal(vec3 N, vec3 P, vec2 uvc, vec3 mapN) {
+    vec3 q0 = dFdx(P), q1 = dFdy(P);
+    vec2 st0 = dFdx(uvc), st1 = dFdy(uvc);
+    vec3 S = q0 * st1.y - q1 * st0.y;
+    vec3 T = -q0 * st1.x + q1 * st0.x;
+    if (dot(S, S) < 1e-12 || dot(T, T) < 1e-12) return N;
+    S = normalize(S - N * dot(N, S));
+    T = normalize(cross(N, S));
+    return normalize(mat3(S, T, N) * mapN);
+  }
+
   void main() {
+    vec3 albedo = uAlbedo;
+    if (uHasMap.x > 0.5) {
+      vec4 t = texture(uMap, vUv);
+      albedo *= uMapIsSRGB > 0.5 ? srgbToLinear(t.rgb) : t.rgb;
+    }
+    // glTF 的 ORM 慣例：粗糙度在 G、金屬度在 B
+    float rough = uRoughness * (uHasMap.y > 0.5 ? texture(uRoughnessMap, vUv).g : 1.0);
+    float metal = uMetalness * (uHasMap.z > 0.5 ? texture(uMetalnessMap, vUv).b : 1.0);
+
     // 背面時把法線翻過來，否則背光面的光照會全黑
     vec3 n = normalize(vWorldNormal);
     if (!gl_FrontFacing) n = -n;
-    gAlbedo = vec4(uAlbedo, uRoughness);
-    gNormal = vec4(n, uMetalness);
+    if (uHasMap.w > 0.5) {
+      vec3 mapN = texture(uNormalMap, vUv).xyz * 2.0 - 1.0;
+      mapN.xy *= uNormalScale;
+      n = perturbNormal(n, vWorldPos, vUv, mapN);
+    }
+
+    gAlbedo = vec4(albedo, rough);
+    gNormal = vec4(n, metal);
     gPosition = vec4(vWorldPos, 1.0);
   }`;
 
@@ -447,6 +489,15 @@ export class HybridRenderer {
     this._size = [w, h];
   }
 
+  // 沒有貼圖時綁這張，避免為了有無貼圖編出多份 shader
+  _white() {
+    if (!this._whiteTex) {
+      this._whiteTex = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
+      this._whiteTex.needsUpdate = true;
+    }
+    return this._whiteTex;
+  }
+
   // 每個網格換上帶有自身材質參數的 G-buffer 材質
   _gbufferMaterial(src) {
     let m = this._gbufMats.get(src);
@@ -456,19 +507,35 @@ export class HybridRenderer {
         vertexShader: GBUFFER_VERT,
         fragmentShader: GBUFFER_FRAG,
         uniforms: {
-          uAlbedo: { value: (src.color || new THREE.Color(1, 1, 1)).clone() },
-          uRoughness: { value: src.roughness !== undefined ? src.roughness : 1 },
-          uMetalness: { value: src.metalness !== undefined ? src.metalness : 0 },
+          uAlbedo: { value: new THREE.Color(1, 1, 1) },
+          uRoughness: { value: 1 },
+          uMetalness: { value: 0 },
+          uMap: { value: this._white() },
+          uRoughnessMap: { value: this._white() },
+          uMetalnessMap: { value: this._white() },
+          uNormalMap: { value: this._white() },
+          uHasMap: { value: new THREE.Vector4() },
+          uNormalScale: { value: new THREE.Vector2(1, 1) },
+          uMapIsSRGB: { value: 1 },
         },
         side: src.side !== undefined ? src.side : THREE.FrontSide,
       });
       this._gbufMats.set(src, m);
-    } else {
-      // 材質參數可能被 UI 改過，每次同步
-      if (src.color) m.uniforms.uAlbedo.value.copy(src.color);
-      if (src.roughness !== undefined) m.uniforms.uRoughness.value = src.roughness;
-      if (src.metalness !== undefined) m.uniforms.uMetalness.value = src.metalness;
     }
+    // 材質參數與貼圖可能被 UI 或換模型改過，每次同步
+    const u = m.uniforms;
+    u.uAlbedo.value.copy(src.color || new THREE.Color(1, 1, 1));
+    u.uRoughness.value = src.roughness !== undefined ? src.roughness : 1;
+    u.uMetalness.value = src.metalness !== undefined ? src.metalness : 0;
+    u.uMap.value = src.map || this._white();
+    u.uRoughnessMap.value = src.roughnessMap || this._white();
+    u.uMetalnessMap.value = src.metalnessMap || this._white();
+    u.uNormalMap.value = src.normalMap || this._white();
+    u.uHasMap.value.set(src.map ? 1 : 0, src.roughnessMap ? 1 : 0, src.metalnessMap ? 1 : 0, src.normalMap ? 1 : 0);
+    if (src.normalScale) u.uNormalScale.value.copy(src.normalScale);
+    // 自訂 shader 不會自動做色彩空間轉換，要自己判斷
+    u.uMapIsSRGB.value = (src.map && src.map.colorSpace === THREE.SRGBColorSpace) ? 1 : 0;
+    m.side = src.side !== undefined ? src.side : THREE.FrontSide;
     return m;
   }
 
@@ -496,6 +563,7 @@ export class HybridRenderer {
     for (const m of this._gbufMats.values()) m.dispose();
     this._gbufMats.clear();
     if (this._merged) this._merged.dispose();
+    if (this._whiteTex) this._whiteTex.dispose();
     this._quad.dispose();
     this._debugMat.dispose();
     this._lightQuad.dispose();
