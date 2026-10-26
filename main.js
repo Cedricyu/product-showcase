@@ -815,7 +815,12 @@ bindSlider('exposure', num2, (v) => {
 const hybridView = { mode: -1, tris: 0 };
 let hybrid = null;
 function ensureHybrid() {
-  if (!hybrid) hybrid = new HybridRenderer(renderer);
+  if (!hybrid) {
+    hybrid = new HybridRenderer(renderer);
+    // 套用 UI 上既有的值，不然第一次切進來會用預設值
+    if (hybridView.reflectCutoff !== undefined) hybrid.settings.reflectCutoff = hybridView.reflectCutoff;
+    if (hybridView.gi !== undefined) hybrid.settings.gi = hybridView.gi;
+  }
   if (hybridView.dirty !== false) {
     hybridView.tris = hybrid.setScene(scene).triangles;
     hybridView.dirty = false;
@@ -834,6 +839,15 @@ document.getElementById('hybridView').addEventListener('change', (e) => {
 function resetHybridAccum() {
   if (hybrid) { hybrid.frame = 0; }
 }
+
+bindSlider('hybridRefl', num2, (v) => {
+  if (hybrid) { hybrid.settings.reflectCutoff = v; hybrid.frame = 0; }
+  hybridView.reflectCutoff = v;
+});
+bindSlider('hybridGI', num2, (v) => {
+  if (hybrid) { hybrid.settings.gi = v; hybrid.frame = 0; }
+  hybridView.gi = v;
+});
 
 // ---------- 互動預覽 UI ----------
 function syncPreviewRows() {

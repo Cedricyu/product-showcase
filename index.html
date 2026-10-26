@@ -190,7 +190,10 @@
           <option value="2">G-buffer：世界座標</option>
           <option value="3">G-buffer：粗糙度</option>
           <option value="4">G-buffer：金屬度</option>
+          <option value="5">G-buffer：環境遮蔽</option>
         </select></div>
+        <div class="row" id="rowHybridRefl"><label>反射門檻</label><input type="range" id="hybridRefl" min="0" max="1" step="0.05" value="0.35"><span class="val" id="hybridReflV">0.35</span></div>
+        <div class="row" id="rowHybridGI"><label>間接光</label><input type="range" id="hybridGI" min="0" max="2" step="0.05" value="1"><span class="val" id="hybridGIV">1.00</span></div>
         <div class="hint">自寫渲染器（開發中），選了之後接管整個畫面。
 「RT 陰影」是光柵化 G-buffer + BVH 光線追蹤的直接光照，面光源每幀射一根陰影光線、
 靠時域累積收斂成軟陰影——轉動視角會重新累積。
