@@ -267,6 +267,7 @@ function showLoading(v) {
 controls.addEventListener('change', () => {
   syncAutoFocus(); // 轉動視角時對焦點跟著商品走，不然一轉就失焦
   pathTracer.updateCamera();
+  resetHybridAccum();
 });
 
 
@@ -307,7 +308,7 @@ tc.addEventListener('objectChange', () => {
     Math.round(THREE.MathUtils.radToDeg(Math.asin(THREE.MathUtils.clamp(rel.y / len, -1, 1))) * 10) / 10, -5, 89);
   selected.azimuth = Math.round(THREE.MathUtils.radToDeg(Math.atan2(rel.x, rel.z)) * 10) / 10;
   applyLight(selected);
-  pathTracer.updateLights();
+  pathTracer.updateLights(); resetHybridAccum();
   renderParams();
 });
 
@@ -442,7 +443,7 @@ function createLight(type, preset = {}) {
   applyLight(def);
   lights.push(def);
   selectLight(def);
-  pathTracer.updateLights();
+  pathTracer.updateLights(); resetHybridAccum();
   return def;
 }
 
@@ -482,7 +483,7 @@ function removeLight(def) {
   lights.splice(lights.indexOf(def), 1);
   if (selected === def) selected = lights[lights.length - 1] || null;
   refreshLightUI();
-  pathTracer.updateLights();
+  pathTracer.updateLights(); resetHybridAccum();
 }
 
 function selectLight(def) {
@@ -506,7 +507,7 @@ function refreshLightUI() {
     chk.addEventListener('change', () => {
       def.enabled = chk.checked;
       applyLight(def);
-      pathTracer.updateLights();
+      pathTracer.updateLights(); resetHybridAccum();
     });
     const name = document.createElement('span');
     name.className = 'name';
@@ -556,7 +557,7 @@ function renderParams() {
     paramsEl.innerHTML = '<div class="hint">還沒有燈——按上面的按鈕新增一盞。</div>';
     return;
   }
-  const upd = (fn) => (v) => { fn(v); applyLight(def); pathTracer.updateLights(); };
+  const upd = (fn) => (v) => { fn(v); applyLight(def); pathTracer.updateLights(); resetHybridAccum(); };
 
   paramsEl.appendChild(sliderRow('水平角度', -180, 180, 1, def.azimuth, deg, upd(v => def.azimuth = v)));
   paramsEl.appendChild(sliderRow('仰角', -5, 89, 1, def.elevation, deg, upd(v => def.elevation = v)));
@@ -822,11 +823,17 @@ function ensureHybrid() {
 }
 document.getElementById('hybridView').addEventListener('change', (e) => {
   const next = parseInt(e.target.value, 10);
-  // 只有真的換場景才重建 BVH；純粹切換檢視通道不必重來
-  if (next >= 0 && hybridView.mode < 0) hybridView.dirty = true;
+  // 從 path tracing 切進來才需要重建 BVH；在各檢視之間切換不必重來
+  if (next !== -1 && hybridView.mode === -1) hybridView.dirty = true;
   hybridView.mode = next;
-  if (next < 0) pathTracer.reset(); // 切回 path tracing 要重新累積
+  if (next === -1) pathTracer.reset();  // 切回 path tracing 要重新累積
+  else if (hybrid) hybrid.reset();      // 切進混合渲染器則重新累積
 });
+
+// 視角或燈光改變時，混合渲染器的累積必須作廢
+function resetHybridAccum() {
+  if (hybrid) { hybrid.frame = 0; }
+}
 
 // ---------- 互動預覽 UI ----------
 function syncPreviewRows() {
@@ -1222,12 +1229,18 @@ function animate() {
   requestAnimationFrame(animate);
   controls.update();
 
-  // 混合渲染器的 G-buffer 檢視：接管整個畫面，不跑 path tracing
-  if (hybridView.mode >= 0) {
+  // 混合渲染器接管整個畫面，不跑 path tracing
+  if (hybridView.mode !== -1) {
     ensureHybrid();
-    hybrid.setSize(renderer.domElement.width, renderer.domElement.height);
-    hybrid.renderDebug(scene, camera, hybridView.mode);
-    statusEl.innerHTML = `混合渲染器 — ${DEBUG_MODES[hybridView.mode]}　|　BVH ${hybridView.tris} 三角形`;
+    if (hybridView.mode === -2) {
+      // 光照 + RT 陰影
+      hybrid.render(scene, camera, renderer.toneMappingExposure);
+      statusEl.innerHTML = `混合渲染器 — RT 陰影　|　累積 ${hybrid.frame} 幀　|　BVH ${hybridView.tris} 三角形`;
+    } else {
+      hybrid.setSize(renderer.domElement.width, renderer.domElement.height);
+      hybrid.renderDebug(scene, camera, hybridView.mode);
+      statusEl.innerHTML = `混合渲染器 — ${DEBUG_MODES[hybridView.mode]}　|　BVH ${hybridView.tris} 三角形`;
+    }
     return;
   }
 
