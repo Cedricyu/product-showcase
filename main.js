@@ -13,7 +13,7 @@ import {
   GradientEquirectTexture,
   PhysicalCamera,
 } from 'three-gpu-pathtracer';
-import { HybridRenderer } from './hybrid.js';
+import { HybridRenderer, DEBUG_MODES } from './hybrid.js';
 
 RectAreaLightUniformsLib.init();
 
@@ -809,6 +809,25 @@ bindSlider('exposure', num2, (v) => {
   renderer.toneMappingExposure = v;
 });
 
+// ---------- 混合渲染器檢視（開發中） ----------
+// 目前只有 G-buffer，還沒有光線追蹤，所以這裡只能看幾何資料本身。
+const hybridView = { mode: -1, tris: 0 };
+let hybrid = null;
+function ensureHybrid() {
+  if (!hybrid) hybrid = new HybridRenderer(renderer);
+  if (hybridView.dirty !== false) {
+    hybridView.tris = hybrid.setScene(scene).triangles;
+    hybridView.dirty = false;
+  }
+}
+document.getElementById('hybridView').addEventListener('change', (e) => {
+  const next = parseInt(e.target.value, 10);
+  // 只有真的換場景才重建 BVH；純粹切換檢視通道不必重來
+  if (next >= 0 && hybridView.mode < 0) hybridView.dirty = true;
+  hybridView.mode = next;
+  if (next < 0) pathTracer.reset(); // 切回 path tracing 要重新累積
+});
+
 // ---------- 互動預覽 UI ----------
 function syncPreviewRows() {
   // 預覽解析度只對低解析度追蹤有意義
@@ -1202,6 +1221,16 @@ window.addEventListener('resize', () => {
 function animate() {
   requestAnimationFrame(animate);
   controls.update();
+
+  // 混合渲染器的 G-buffer 檢視：接管整個畫面，不跑 path tracing
+  if (hybridView.mode >= 0) {
+    ensureHybrid();
+    hybrid.setSize(renderer.domElement.width, renderer.domElement.height);
+    hybrid.renderDebug(scene, camera, hybridView.mode);
+    statusEl.innerHTML = `混合渲染器 — ${DEBUG_MODES[hybridView.mode]}　|　BVH ${hybridView.tris} 三角形`;
+    return;
+  }
+
   if (!paused) {
     pathTracer.renderSample();
     if (showHelpers) {

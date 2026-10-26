@@ -9,6 +9,7 @@
 // 而且 three-mesh-bvh 只提供 first-hit、沒有 any-hit 提早結束，
 // 所以陰影光線比硬體光追貴得多。
 import * as THREE from 'three';
+import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import {
   MeshBVH, MeshBVHUniformStruct, StaticGeometryGenerator,
   shaderStructs, shaderIntersectFunction, SAH,
@@ -51,6 +52,37 @@ const GBUFFER_FRAG = /* glsl */`
     gPosition = vec4(vWorldPos, 1.0);
   }`;
 
+// G-buffer 檢視：把離屏的幾何資料畫到螢幕，用來確認每個通道是否正確
+const DEBUG_FRAG = /* glsl */`
+  precision highp float;
+  in vec2 vUv;
+  uniform sampler2D tAlbedo;
+  uniform sampler2D tNormal;
+  uniform sampler2D tPosition;
+  uniform int uMode;
+  uniform vec3 uBoundsMin;
+  uniform vec3 uBoundsSize;
+  out vec4 outColor;
+  void main() {
+    vec4 a = texture(tAlbedo, vUv);
+    vec4 n = texture(tNormal, vUv);
+    vec4 p = texture(tPosition, vUv);
+    vec3 c;
+    if (uMode == 0)      c = a.rgb;                                  // 基礎色
+    else if (uMode == 1) c = n.xyz * 0.5 + 0.5;                      // 世界法線
+    else if (uMode == 2) c = (p.xyz - uBoundsMin) / max(uBoundsSize, vec3(1e-4)); // 世界座標
+    else if (uMode == 3) c = vec3(a.a);                              // 粗糙度
+    else                 c = vec3(n.a);                              // 金屬度
+    if (p.a < 0.5) c = vec3(0.04);                                   // 沒有幾何的地方
+    outColor = vec4(c, 1.0);
+  }`;
+
+const DEBUG_VERT = /* glsl */`
+  out vec2 vUv;
+  void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
+
+export const DEBUG_MODES = ['基礎色', '世界法線', '世界座標', '粗糙度', '金屬度'];
+
 export class HybridRenderer {
   constructor(renderer) {
     this.renderer = renderer;
@@ -60,6 +92,39 @@ export class HybridRenderer {
     this._size = [0, 0];
     this._gbufMats = new Map(); // 原材質 → G-buffer 材質
     this._meshes = [];
+    this.bounds = new THREE.Box3();
+
+    this._debugMat = new THREE.ShaderMaterial({
+      glslVersion: THREE.GLSL3,
+      uniforms: {
+        tAlbedo: { value: null }, tNormal: { value: null }, tPosition: { value: null },
+        uMode: { value: 0 },
+        uBoundsMin: { value: new THREE.Vector3() },
+        uBoundsSize: { value: new THREE.Vector3(1, 1, 1) },
+      },
+      vertexShader: DEBUG_VERT,
+      fragmentShader: DEBUG_FRAG,
+      depthTest: false, depthWrite: false,
+    });
+    this._quad = new FullScreenQuad(this._debugMat);
+  }
+
+  // 畫出指定的 G-buffer 通道（含一次 G-buffer 更新）
+  renderDebug(scene, camera, mode) {
+    this.renderGBuffer(scene, camera);
+    const u = this._debugMat.uniforms;
+    u.tAlbedo.value = this.gBuffer.textures[0];
+    u.tNormal.value = this.gBuffer.textures[1];
+    u.tPosition.value = this.gBuffer.textures[2];
+    u.uMode.value = mode;
+    u.uBoundsMin.value.copy(this.bounds.min);
+    u.uBoundsSize.value.subVectors(this.bounds.max, this.bounds.min);
+    const r = this.renderer;
+    r.setRenderTarget(null);
+    const auto = r.autoClear;
+    r.autoClear = false;
+    this._quad.render(r);
+    r.autoClear = auto;
   }
 
   // 把整個場景合併成一份幾何並建 BVH。幾何有變動才需要重跑。
@@ -81,6 +146,8 @@ export class HybridRenderer {
     merged.clearGroups();
     this.bvh = new MeshBVH(merged, { strategy: SAH, maxLeafTris: 1 });
     this.bvhUniforms.updateFrom(this.bvh);
+    merged.computeBoundingBox();
+    this.bounds.copy(merged.boundingBox); // 世界座標檢視要用它正規化
     const tris = merged.index ? merged.index.count / 3 : merged.attributes.position.count / 3;
     this._merged = merged;
     return { triangles: Math.round(tris) };
@@ -150,6 +217,8 @@ export class HybridRenderer {
     for (const m of this._gbufMats.values()) m.dispose();
     this._gbufMats.clear();
     if (this._merged) this._merged.dispose();
+    this._quad.dispose();
+    this._debugMat.dispose();
   }
 }
 
