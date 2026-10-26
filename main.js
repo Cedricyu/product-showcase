@@ -13,6 +13,7 @@ import {
   GradientEquirectTexture,
   PhysicalCamera,
 } from 'three-gpu-pathtracer';
+import { HybridRenderer } from './hybrid.js';
 
 RectAreaLightUniformsLib.init();
 
@@ -1239,6 +1240,7 @@ loadDemoProduct('perfumeGlb').catch(() => {});
 window.__studio = {
   THREE, pathTracer, scene, camera, renderer, lights, helperMap, tc, overlayScene,
   lens, applyLens, syncAutoFocus, renderAOV, aovToCanvas, preview, applyPreviewMode,
+  HybridRenderer,
   DEMO_PRODUCTS, loadDemoProduct, productGroup,
   captureLinearRGB, linearToU16, encodeLinearDNG,
   getSelected: () => selected,
