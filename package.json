@@ -4,8 +4,7 @@
   "description": "虛擬攝影棚 — Ray Tracing 打光模擬",
   "private": true,
   "scripts": {
-    "start": "node start.js",
-    "serve": "node serve.js",
+    "start": "node serve.js",
     "build": "node build.js"
   },
   "devDependencies": {

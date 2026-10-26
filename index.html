@@ -202,38 +202,6 @@
         <div id="aovMsg" class="hint"></div>
         <div class="hint">給 image gen model 鎖住目前這個角度用的條件圖，與 PNG 成品像素對齊。
 depth 與 normal 是 ControlNet 的標準輸入，遮罩用來去背或局部重繪。</div>
-      </div>
-    </details>
-
-    <details open>
-      <summary>AI 生成（ComfyUI）</summary>
-      <div class="body">
-        <div class="btnrow">
-          <button id="btnComfyConnect">連線 / 重新讀取模型</button>
-        </div>
-        <div id="aiMsg" class="hint">尚未連線。需要 ComfyUI 在背景執行（預設 127.0.0.1:8188）。</div>
-        <div class="row"><label>模型</label><select id="aiCkpt"></select></div>
-        <div class="row"><label>ControlNet</label><select id="aiControlNet"></select></div>
-        <div class="row"><label>取樣器</label><select id="aiSampler"></select></div>
-        <div class="row" style="align-items:flex-start;"><label>提示詞</label>
-          <textarea id="aiPrompt" rows="3" style="flex:1;min-width:0;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:5px;padding:5px;font-family:inherit;font-size:12px;resize:vertical;">soft eucalyptus leaves and dried flowers scattered around, subtle marble surface, elegant editorial product photography, shallow depth of field</textarea>
-        </div>
-        <div class="row" style="align-items:flex-start;"><label>負面提示詞</label>
-          <textarea id="aiNegative" rows="2" style="flex:1;min-width:0;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:5px;padding:5px;font-family:inherit;font-size:12px;resize:vertical;">text, watermark, logo, cluttered, low quality, distorted</textarea>
-        </div>
-        <div class="row"><label>重繪強度</label><input type="range" id="aiDenoise" min="0.3" max="1" step="0.05" value="0.85"><span class="val" id="aiDenoiseV">0.85</span></div>
-        <div class="row"><label>ControlNet</label><input type="range" id="aiCnStrength" min="0" max="1.5" step="0.05" value="0.8"><span class="val" id="aiCnStrengthV">0.80</span></div>
-        <div class="row"><label>步數</label><input type="number" id="aiSteps" value="25" min="1" max="150" style="flex:1;min-width:0;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:5px;padding:4px;"></div>
-        <div class="row"><label>CFG</label><input type="number" id="aiCfg" value="6.5" step="0.5" min="1" max="30" style="flex:1;min-width:0;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:5px;padding:4px;"></div>
-        <div class="row"><label>種子</label><input type="text" id="aiSeed" placeholder="留空 = 隨機" style="flex:1;min-width:0;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:5px;padding:4px;"></div>
-        <div class="btnrow">
-          <button id="btnGenerate" class="primary">生成</button>
-          <button id="btnAiSave" disabled>下載結果</button>
-        </div>
-        <img id="aiResult" style="display:none;width:100%;border-radius:6px;border:1px solid var(--border);margin-top:8px;" alt="AI 生成結果">
-        <div class="hint">商品本身被遮罩保護、不會被重畫，AI 只在周圍動手；ControlNet 用深度圖鎖住空間關係，
-所以透視不會跑掉。重繪強度影響周圍變化幅度，ControlNet 權重越高越貼合原始幾何。
-此功能需要透過 <code>npm start</code> 的伺服器（走 /comfy 代理），離線單檔版無法使用。</div>
         <div class="hint">DNG 存的是色調映射前的浮點資料，亮部多保留 3 級寬容度，
 可在 Lightroom / Camera Raw 重新決定曝光與白平衡。請等取樣收斂再輸出。</div>
         <div class="hint">畫面靜止時會持續累積取樣、雜訊逐漸消失；移動視角或調整燈光會重新累積。</div>

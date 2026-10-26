@@ -7,50 +7,14 @@
 ## 啟動
 
 ```bash
-npm start        # 同時啟動攝影棚與 ComfyUI
+npm start        # http://localhost:8080
 ```
 
-Windows 也可以直接雙擊 `start.bat`。
-
-`start.js` 會一併帶起兩個服務，輸出用 `[studio]` / `[comfy]` 前綴區分，Ctrl+C 一次關掉兩個：
-
-| 服務 | 位址 |
-|------|------|
-| 虛擬攝影棚 | http://localhost:8080 |
-| ComfyUI | http://localhost:8188 |
-
-ComfyUI 的位置會自動尋找（`~/ComfyUI`、`../ComfyUI`、`~/Desktop/ComfyUI`、`C:\ComfyUI`），
-也可以用環境變數指定：
-
-```bash
-COMFY_PATH=D:\AI\ComfyUI npm start
-COMFY_PORT=8189 PORT=3000 npm start
-```
-
-**找不到 ComfyUI 也能跑**——只啟動攝影棚，AI 生成功能停用，其餘功能不受影響。
-只想開攝影棚的話用 `npm run serve`。
+換連接埠用 `PORT=3000 npm start`。
 
 開發模式的相依套件（three.js 等）走 CDN import map（見 `index.html` 底部），
 所以改 `main.js` / `index.html` 之後**重新整理瀏覽器就看得到**，不需要任何打包步驟。
 需要網路；換 three 版本時記得 import map 和 package.json 一起改。
-
-### 安裝 ComfyUI
-
-```bash
-git clone --depth 1 https://github.com/comfyanonymous/ComfyUI.git ~/ComfyUI
-cd ~/ComfyUI && python -m venv venv
-venv\Scripts\pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu128
-venv\Scripts\pip install -r requirements.txt
-```
-
-CUDA 版本要對應顯卡與**驅動**：RTX 50 系列（Blackwell, sm_120）需要 cu128 以上；
-cu130 另外需要 580 以上的驅動，驅動不夠會出現 `cudaErrorNotSupported`。
-用 `nvidia-smi` 看驅動支援到哪個 CUDA 版本。
-
-模型放這兩個位置（8 GB VRAM 建議用 SD1.5 系）：
-
-- `models/checkpoints/` — inpainting 專用 checkpoint
-- `models/controlnet/` — depth 版 ControlNet
 
 ## 建置離線單檔版
 
@@ -66,42 +30,6 @@ npm run build    # 產生 standalone.html（約 7.6 MB，含內建模型）
 想加更多內建商品：把 `.glb` 丟進 `models/`，在 `main.js` 的 `DEMO_PRODUCTS`
 加一行 `{ name: '顯示名稱', file: 'models/檔名.glb' }`，再到 `index.html`
 的下拉選單補一個 `<option>` 即可；重新 `npm run build` 就會一起內嵌。
-
-## AI 生成（ComfyUI 串接）
-
-面板最下方的「AI 生成」可以把算好的圖直接送進本機 ComfyUI，做「保留商品、只重畫周圍」的加工
-（例如在周圍加裝飾、換場景）。
-
-```bash
-# 先啟動 ComfyUI（預設 127.0.0.1:8188），再啟動本專案
-npm start
-```
-
-`serve.js` 會把 `/comfy/*` 反向代理到 ComfyUI，所以**不需要**替 ComfyUI 加 `--enable-cors-header`。
-換位址用環境變數：`COMFY_URL=http://127.0.0.1:8189 npm start`。
-
-運作方式：
-
-1. 上傳三張圖到 ComfyUI：成品 PNG、遮罩、深度圖（都用目前鏡頭、像素對齊）
-2. 組出 inpaint 工作流送進 `/prompt`：
-   - 遮罩經 `InvertMask` 反轉 → 重畫的是**周圍**，商品本身受保護不動
-   - 深度圖進 `ControlNetApplyAdvanced` → 鎖住空間關係，透視不會跑掉
-3. 輪詢 `/history/{id}`，取回圖片顯示並可下載
-
-模型清單是連線時從 ComfyUI 的 `/object_info` 讀你**實際安裝**的東西，不寫死任何模型名稱。
-沒安裝 ControlNet 也能跑，只是會退回純遮罩重繪並跳提示。
-
-此功能需要伺服器，離線的 `standalone.html` 用不了。
-
-### 不想用內建串接？直接拿工作流檔
-
-`comfyui/` 底下有現成的工作流，手動匯出三張圖後拖進 ComfyUI 就能用，
-不需要跑本專案的伺服器：
-
-- `comfyui/virtual-studio-inpaint.json`——UI 格式，拖進畫布
-- `comfyui/virtual-studio-inpaint-api.json`——API 格式，送 `/prompt`
-
-細節見 [comfyui/README.md](comfyui/README.md)。
 
 ## 功能
 
