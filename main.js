@@ -13,7 +13,6 @@ import {
   GradientEquirectTexture,
   PhysicalCamera,
 } from 'three-gpu-pathtracer';
-import { HybridRenderer, DEBUG_MODES } from './hybrid.js';
 
 RectAreaLightUniformsLib.init();
 
@@ -267,7 +266,7 @@ function showLoading(v) {
 controls.addEventListener('change', () => {
   syncAutoFocus(); // 轉動視角時對焦點跟著商品走，不然一轉就失焦
   pathTracer.updateCamera();
-  resetHybridAccum();
+ 
 });
 
 
@@ -308,7 +307,7 @@ tc.addEventListener('objectChange', () => {
     Math.round(THREE.MathUtils.radToDeg(Math.asin(THREE.MathUtils.clamp(rel.y / len, -1, 1))) * 10) / 10, -5, 89);
   selected.azimuth = Math.round(THREE.MathUtils.radToDeg(Math.atan2(rel.x, rel.z)) * 10) / 10;
   applyLight(selected);
-  pathTracer.updateLights(); resetHybridAccum();
+  pathTracer.updateLights();
   renderParams();
 });
 
@@ -443,7 +442,7 @@ function createLight(type, preset = {}) {
   applyLight(def);
   lights.push(def);
   selectLight(def);
-  pathTracer.updateLights(); resetHybridAccum();
+  pathTracer.updateLights();
   return def;
 }
 
@@ -483,7 +482,7 @@ function removeLight(def) {
   lights.splice(lights.indexOf(def), 1);
   if (selected === def) selected = lights[lights.length - 1] || null;
   refreshLightUI();
-  pathTracer.updateLights(); resetHybridAccum();
+  pathTracer.updateLights();
 }
 
 function selectLight(def) {
@@ -507,7 +506,7 @@ function refreshLightUI() {
     chk.addEventListener('change', () => {
       def.enabled = chk.checked;
       applyLight(def);
-      pathTracer.updateLights(); resetHybridAccum();
+      pathTracer.updateLights();
     });
     const name = document.createElement('span');
     name.className = 'name';
@@ -557,7 +556,7 @@ function renderParams() {
     paramsEl.innerHTML = '<div class="hint">還沒有燈——按上面的按鈕新增一盞。</div>';
     return;
   }
-  const upd = (fn) => (v) => { fn(v); applyLight(def); pathTracer.updateLights(); resetHybridAccum(); };
+  const upd = (fn) => (v) => { fn(v); applyLight(def); pathTracer.updateLights(); };
 
   paramsEl.appendChild(sliderRow('水平角度', -180, 180, 1, def.azimuth, deg, upd(v => def.azimuth = v)));
   paramsEl.appendChild(sliderRow('仰角', -5, 89, 1, def.elevation, deg, upd(v => def.elevation = v)));
@@ -808,45 +807,6 @@ bindSlider('resScale', num2, (v) => {
 });
 bindSlider('exposure', num2, (v) => {
   renderer.toneMappingExposure = v;
-});
-
-// ---------- 混合渲染器檢視（開發中） ----------
-// 目前只有 G-buffer，還沒有光線追蹤，所以這裡只能看幾何資料本身。
-const hybridView = { mode: -1, tris: 0 };
-let hybrid = null;
-function ensureHybrid() {
-  if (!hybrid) {
-    hybrid = new HybridRenderer(renderer);
-    // 套用 UI 上既有的值，不然第一次切進來會用預設值
-    if (hybridView.reflectCutoff !== undefined) hybrid.settings.reflectCutoff = hybridView.reflectCutoff;
-    if (hybridView.gi !== undefined) hybrid.settings.gi = hybridView.gi;
-  }
-  if (hybridView.dirty !== false) {
-    hybridView.tris = hybrid.setScene(scene).triangles;
-    hybridView.dirty = false;
-  }
-}
-document.getElementById('hybridView').addEventListener('change', (e) => {
-  const next = parseInt(e.target.value, 10);
-  // 從 path tracing 切進來才需要重建 BVH；在各檢視之間切換不必重來
-  if (next !== -1 && hybridView.mode === -1) hybridView.dirty = true;
-  hybridView.mode = next;
-  if (next === -1) pathTracer.reset();  // 切回 path tracing 要重新累積
-  else if (hybrid) hybrid.reset();      // 切進混合渲染器則重新累積
-});
-
-// 視角或燈光改變時，混合渲染器的累積必須作廢
-function resetHybridAccum() {
-  if (hybrid) { hybrid.frame = 0; }
-}
-
-bindSlider('hybridRefl', num2, (v) => {
-  if (hybrid) { hybrid.settings.reflectCutoff = v; hybrid.frame = 0; }
-  hybridView.reflectCutoff = v;
-});
-bindSlider('hybridGI', num2, (v) => {
-  if (hybrid) { hybrid.settings.gi = v; hybrid.frame = 0; }
-  hybridView.gi = v;
 });
 
 // ---------- 互動預覽 UI ----------
@@ -1243,21 +1203,6 @@ function animate() {
   requestAnimationFrame(animate);
   controls.update();
 
-  // 混合渲染器接管整個畫面，不跑 path tracing
-  if (hybridView.mode !== -1) {
-    ensureHybrid();
-    if (hybridView.mode === -2) {
-      // 光照 + RT 陰影
-      hybrid.render(scene, camera, renderer.toneMappingExposure);
-      statusEl.innerHTML = `混合渲染器 — RT 陰影　|　累積 ${hybrid.frame} 幀　|　BVH ${hybridView.tris} 三角形`;
-    } else {
-      hybrid.setSize(renderer.domElement.width, renderer.domElement.height);
-      hybrid.renderDebug(scene, camera, hybridView.mode);
-      statusEl.innerHTML = `混合渲染器 — ${DEBUG_MODES[hybridView.mode]}　|　BVH ${hybridView.tris} 三角形`;
-    }
-    return;
-  }
-
   if (!paused) {
     pathTracer.renderSample();
     if (showHelpers) {
@@ -1296,7 +1241,6 @@ loadDemoProduct('perfumeGlb').catch(() => {});
 window.__studio = {
   THREE, pathTracer, scene, camera, renderer, lights, helperMap, tc, overlayScene,
   lens, applyLens, syncAutoFocus, renderAOV, aovToCanvas, preview, applyPreviewMode,
-  HybridRenderer,
   DEMO_PRODUCTS, loadDemoProduct, productGroup,
   captureLinearRGB, linearToU16, encodeLinearDNG,
   getSelected: () => selected,

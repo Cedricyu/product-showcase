@@ -182,23 +182,6 @@
         <div class="row"><label>光線反彈數</label><input type="range" id="bounces" min="1" max="10" step="1" value="5"><span class="val" id="bouncesV">5</span></div>
         <div class="row"><label>解析度比例</label><input type="range" id="resScale" min="0.25" max="1" step="0.05" value="1"><span class="val" id="resScaleV">1.00</span></div>
         <div class="row"><label>曝光</label><input type="range" id="exposure" min="0.1" max="3" step="0.05" value="1"><span class="val" id="exposureV">1.00</span></div>
-        <div class="row"><label>混合渲染器</label><select id="hybridView">
-          <option value="-1">關閉（用 path tracing）</option>
-          <option value="-2">RT 陰影 + 直接光照</option>
-          <option value="0">G-buffer：基礎色</option>
-          <option value="1">G-buffer：世界法線</option>
-          <option value="2">G-buffer：世界座標</option>
-          <option value="3">G-buffer：粗糙度</option>
-          <option value="4">G-buffer：金屬度</option>
-          <option value="5">G-buffer：環境遮蔽</option>
-        </select></div>
-        <div class="row" id="rowHybridRefl"><label>反射門檻</label><input type="range" id="hybridRefl" min="0" max="1" step="0.05" value="0.35"><span class="val" id="hybridReflV">0.35</span></div>
-        <div class="row" id="rowHybridGI"><label>間接光</label><input type="range" id="hybridGI" min="0" max="2" step="0.05" value="1"><span class="val" id="hybridGIV">1.00</span></div>
-        <div class="hint">自寫渲染器（開發中），選了之後接管整個畫面。
-「RT 陰影」是光柵化 G-buffer + BVH 光線追蹤的直接光照，面光源每幀射一根陰影光線、
-靠時域累積收斂成軟陰影——轉動視角會重新累積。
-<strong>還沒有反射與全域光照</strong>，所以玻璃與金屬的表現和 path tracing 差很多。
-G-buffer 各通道是用來檢查幾何資料的開發檢視。</div>
         <div class="row"><label>互動預覽</label><select id="previewMode">
           <option value="raster">光柵化（最快）</option>
           <option value="lowres">低解析度追蹤</option>
