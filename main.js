@@ -809,6 +809,31 @@ bindSlider('exposure', num2, (v) => {
   renderer.toneMappingExposure = v;
 });
 
+// ---------- 渲染模式 UI ----------
+function syncRenderModeRows() {
+  const toon = render2D.mode === 'toon';
+  for (const id of ['rowToonBands', 'rowToonOutline', 'rowToonColor']) {
+    document.getElementById(id).style.display = toon ? '' : 'none';
+  }
+  // 互動預覽只有 path tracing 才用得到
+  const ptOnly = render2D.mode === 'pt';
+  document.getElementById('previewMode').closest('.row').style.display = ptOnly ? '' : 'none';
+}
+document.getElementById('renderMode').addEventListener('change', (e) => {
+  render2D.mode = e.target.value;
+  if (render2D.mode === 'pt') pathTracer.reset();  // 切回來要重新累積
+  syncRenderModeRows();
+});
+bindSlider('toonBands', (v) => `${Math.round(v)}`, (v) => {
+  render2D.bands = v;
+  buildGradientMap(v);
+});
+bindSlider('toonOutline', num3, (v) => { render2D.outline = v; });
+document.getElementById('toonColor').addEventListener('input', (e) => {
+  render2D.outlineColor = e.target.value;
+});
+syncRenderModeRows();
+
 // ---------- 互動預覽 UI ----------
 function syncPreviewRows() {
   // 預覽解析度只對低解析度追蹤有意義
@@ -1199,9 +1224,104 @@ window.addEventListener('resize', () => {
   resizeTimer = setTimeout(resize, 150);
 });
 
+// ---------- 一般渲染（光柵化）與卡通著色 ----------
+// Toon 本質上是光柵化的技法：把連續的光照量化成幾個色階，再加描邊。
+// Path tracing 算的是物理正確的光傳輸，沒有「卡通」這種東西，
+// 所以這裡是另一條渲染路徑，而不是疊在 path tracing 結果上的濾鏡。
+const render2D = { mode: 'pt', bands: 4, outline: 0.012, outlineColor: '#141414' };
+
+// 階調貼圖：決定光照被切成幾段。NearestFilter 才會是硬邊的色階。
+let gradientMap = null;
+function buildGradientMap(bands) {
+  if (gradientMap) gradientMap.dispose();
+  const n = Math.max(2, bands | 0);
+  const data = new Uint8Array(n);
+  for (let i = 0; i < n; i++) data[i] = Math.round((i / (n - 1)) * 255);
+  gradientMap = new THREE.DataTexture(data, n, 1, THREE.RedFormat);
+  gradientMap.minFilter = gradientMap.magFilter = THREE.NearestFilter;
+  gradientMap.needsUpdate = true;
+  toonMats.clear(); // 階調換了，快取的材質要重建
+  return gradientMap;
+}
+
+const toonMats = new Map();   // 原材質 → MeshToonMaterial
+function toonMaterial(src) {
+  let m = toonMats.get(src);
+  if (!m) {
+    m = new THREE.MeshToonMaterial({
+      color: src.color ? src.color.clone() : new THREE.Color(0xffffff),
+      map: src.map || null,
+      gradientMap: gradientMap || buildGradientMap(render2D.bands),
+      side: src.side !== undefined ? src.side : THREE.FrontSide,
+    });
+    toonMats.set(src, m);
+  } else if (src.color) {
+    m.color.copy(src.color);
+  }
+  return m;
+}
+
+// 描邊用反向外殼：把背面沿法線往外推一圈，先畫在物體後面
+const outlineMat = new THREE.ShaderMaterial({
+  uniforms: { uThickness: { value: 0.012 }, uColor: { value: new THREE.Color(0x141414) } },
+  vertexShader: /* glsl */`
+    uniform float uThickness;
+    void main() {
+      vec3 p = position + normalize(normal) * uThickness;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+    }`,
+  fragmentShader: /* glsl */`
+    uniform vec3 uColor;
+    void main() { gl_FragColor = vec4(uColor, 1.0); }`,
+  side: THREE.BackSide,
+});
+
+function eachSceneMesh(fn) {
+  scene.traverse((o) => { if (o.isMesh && o.material) fn(o); });
+}
+
+function renderRaster(toon) {
+  renderer.setRenderTarget(null);
+  renderer.clear();
+
+  if (toon) {
+    // 第一趟：外推的背面，形成輪廓
+    outlineMat.uniforms.uThickness.value = render2D.outline;
+    outlineMat.uniforms.uColor.value.set(render2D.outlineColor);
+    scene.overrideMaterial = outlineMat;
+    renderer.render(scene, camera);
+    scene.overrideMaterial = null;
+
+    // 第二趟：卡通著色的正面，疊在輪廓之上
+    const swapped = [];
+    eachSceneMesh((o) => { swapped.push([o, o.material]); o.material = toonMaterial(o.material); });
+    renderer.autoClear = false;
+    renderer.render(scene, camera);
+    renderer.autoClear = true;
+    for (const [o, mat] of swapped) o.material = mat;
+  } else {
+    renderer.render(scene, camera);
+  }
+
+  if (showHelpers) {
+    renderer.autoClear = false;
+    renderer.clearDepth();
+    renderer.render(overlayScene, camera);
+    renderer.autoClear = true;
+  }
+}
+
 function animate() {
   requestAnimationFrame(animate);
   controls.update();
+
+  if (render2D.mode !== 'pt') {
+    renderRaster(render2D.mode === 'toon');
+    statusEl.innerHTML = render2D.mode === 'toon'
+      ? `卡通著色　|　${render2D.bands} 階　|　燈：${lights.filter(l => l.enabled).length} 盞`
+      : `一般渲染（光柵化）　|　燈：${lights.filter(l => l.enabled).length} 盞`;
+    return;
+  }
 
   if (!paused) {
     pathTracer.renderSample();
@@ -1241,6 +1361,7 @@ loadDemoProduct('perfumeGlb').catch(() => {});
 window.__studio = {
   THREE, pathTracer, scene, camera, renderer, lights, helperMap, tc, overlayScene,
   lens, applyLens, syncAutoFocus, renderAOV, aovToCanvas, preview, applyPreviewMode,
+  render2D, renderRaster, buildGradientMap,
   DEMO_PRODUCTS, loadDemoProduct, productGroup,
   captureLinearRGB, linearToU16, encodeLinearDNG,
   getSelected: () => selected,
