@@ -226,10 +226,26 @@ const pathTracer = new WebGLPathTracer(renderer);
 pathTracer.bounces = 5;
 pathTracer.renderScale = 1;
 pathTracer.filterGlossyFactor = 0.5;
-pathTracer.dynamicLowRes = true;
-pathTracer.lowResScale = 0.3;
 if (pathTracer.tiles) pathTracer.tiles.set(2, 2);
 
+// ---------- 互動預覽：與光柵化混用 ----------
+// 取樣數還沒到 minSamples 之前，畫面需要先顯示「過渡畫面」。
+// 函式庫提供兩條互斥的路：光柵化，或低解析度 path tracing。
+//   raster  光柵化：即時、無雜訊，但沒有全域光照與折射，玻璃金屬會長得不一樣
+//   lowres  低解析度追蹤：有雜訊但物理正確，所見即縮水版的成品
+//   none    不要過渡畫面，直接等 path tracing
+// 收斂後兩者都不再參與，成品完全是 path tracing 的結果。
+const preview = { mode: 'raster', lowResScale: 0.3, fade: 500 };
+
+function applyPreviewMode() {
+  const m = preview.mode;
+  // 函式庫的判斷式是 (!dynamicLowRes && rasterizeScene)，兩者必須互斥設定
+  pathTracer.dynamicLowRes = m === 'lowres';
+  pathTracer.rasterizeScene = m === 'raster';
+  pathTracer.lowResScale = preview.lowResScale;
+  pathTracer.fadeDuration = preview.fade;
+}
+applyPreviewMode();
 
 let paused = false;
 
@@ -792,6 +808,26 @@ bindSlider('exposure', num2, (v) => {
   renderer.toneMappingExposure = v;
 });
 
+// ---------- 互動預覽 UI ----------
+function syncPreviewRows() {
+  // 預覽解析度只對低解析度追蹤有意義
+  document.getElementById('rowLowRes').style.display = preview.mode === 'lowres' ? '' : 'none';
+}
+document.getElementById('previewMode').addEventListener('change', (e) => {
+  preview.mode = e.target.value;
+  applyPreviewMode();
+  syncPreviewRows();
+});
+bindSlider('lowResScale', num2, (v) => {
+  preview.lowResScale = v;
+  applyPreviewMode();
+});
+bindSlider('fadeDur', (v) => `${Math.round(v)}`, (v) => {
+  preview.fade = v;
+  applyPreviewMode();
+});
+syncPreviewRows();
+
 // ---------- 鏡頭 UI ----------
 bindSlider('focalLen', (v) => `${Math.round(v)}mm`, (v) => { lens.focalLength = v; applyLens(); });
 bindSlider('fStop', (v) => `f/${(+v).toFixed(1)}`, (v) => { lens.fStop = v; applyLens(); });
@@ -1202,7 +1238,7 @@ loadDemoProduct('perfumeGlb').catch(() => {});
 // 除錯用
 window.__studio = {
   THREE, pathTracer, scene, camera, renderer, lights, helperMap, tc, overlayScene,
-  lens, applyLens, syncAutoFocus, renderAOV, aovToCanvas,
+  lens, applyLens, syncAutoFocus, renderAOV, aovToCanvas, preview, applyPreviewMode,
   DEMO_PRODUCTS, loadDemoProduct, productGroup,
   captureLinearRGB, linearToU16, encodeLinearDNG,
   getSelected: () => selected,

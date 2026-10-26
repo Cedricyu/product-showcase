@@ -182,6 +182,16 @@
         <div class="row"><label>光線反彈數</label><input type="range" id="bounces" min="1" max="10" step="1" value="5"><span class="val" id="bouncesV">5</span></div>
         <div class="row"><label>解析度比例</label><input type="range" id="resScale" min="0.25" max="1" step="0.05" value="1"><span class="val" id="resScaleV">1.00</span></div>
         <div class="row"><label>曝光</label><input type="range" id="exposure" min="0.1" max="3" step="0.05" value="1"><span class="val" id="exposureV">1.00</span></div>
+        <div class="row"><label>互動預覽</label><select id="previewMode">
+          <option value="raster">光柵化（最快）</option>
+          <option value="lowres">低解析度追蹤</option>
+          <option value="none">無（直接等成品）</option>
+        </select></div>
+        <div class="row" id="rowLowRes"><label>預覽解析度</label><input type="range" id="lowResScale" min="0.1" max="0.75" step="0.05" value="0.3"><span class="val" id="lowResScaleV">0.30</span></div>
+        <div class="row"><label>淡入時間</label><input type="range" id="fadeDur" min="0" max="2000" step="50" value="500"><span class="val" id="fadeDurV">500</span></div>
+        <div class="hint">轉動視角或改燈光時，取樣還不夠就先顯示過渡畫面，之後淡入 path tracing 的結果。
+光柵化即時且無雜訊，但沒有全域光照與折射，玻璃金屬的預覽會和成品差很多；
+低解析度追蹤有雜訊但物理正確。<strong>成品不受影響</strong>，收斂後兩者都不參與。</div>
         <div class="btnrow">
           <button id="btnPause">暫停渲染</button>
           <button id="btnReset">重新累積</button>
