@@ -249,6 +249,10 @@ applyPreviewMode();
 
 let paused = false;
 
+// 渲染模式狀態。必須宣告在這裡——UI 區塊在檔案中段就會呼叫
+// syncRenderModeRows()，若宣告留在後面的渲染區塊會落入 TDZ 而拋錯。
+const render2D = { mode: 'pt', bands: 4, outline: 0.012, outlineColor: '#141414' };
+
 function rebuildScene() {
   showLoading(true);
   // 讓瀏覽器先畫出 loading 再做（setScene 會阻塞主執行緒一小段時間）
@@ -1228,7 +1232,7 @@ window.addEventListener('resize', () => {
 // Toon 本質上是光柵化的技法：把連續的光照量化成幾個色階，再加描邊。
 // Path tracing 算的是物理正確的光傳輸，沒有「卡通」這種東西，
 // 所以這裡是另一條渲染路徑，而不是疊在 path tracing 結果上的濾鏡。
-const render2D = { mode: 'pt', bands: 4, outline: 0.012, outlineColor: '#141414' };
+// （狀態物件 render2D 宣告在檔案前段，因為 UI 區塊會先用到它）
 
 // 階調貼圖：決定光照被切成幾段。NearestFilter 才會是硬邊的色階。
 let gradientMap = null;
