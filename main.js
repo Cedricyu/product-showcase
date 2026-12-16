@@ -203,7 +203,9 @@ function setProduct(object3d) {
   document.getElementById('prodRot').value = 0;
   document.getElementById('prodScaleV').textContent = '1.00';
   document.getElementById('prodRotV').textContent = '0°';
+  upgradeMaterials(object3d); // 必須在 rebuildScene 之前：換掉材質物件要重新收集
   rebuildScene();
+  refreshMaterialUI();
 }
 
 // 載入的模型：自動置中、落地、縮放到 ~1.1 單位
@@ -389,12 +391,21 @@ renderer.domElement.addEventListener('pointerup', (e) => {
   if (!downAt) return;
   const moved = (e.clientX - downAt[0]) ** 2 + (e.clientY - downAt[1]) ** 2 > 25;
   downAt = null;
-  if (moved || tc.dragging || !showHelpers) return;
+  if (moved || tc.dragging) return;
   const rect = renderer.domElement.getBoundingClientRect();
   pointerNdc.set(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
   raycaster.setFromCamera(pointerNdc, camera);
-  const hits = raycaster.intersectObjects(helpersGroup.children, true);
-  if (!hits.length) return;
+  const hits = showHelpers ? raycaster.intersectObjects(helpersGroup.children, true) : [];
+  if (!hits.length) {
+    // 沒點到燈 → 點到商品就選它的材質
+    const ph = raycaster.intersectObject(productGroup, true).find((h) => h.object.isMesh);
+    if (ph) {
+      const m = ph.object.material;
+      const mat = Array.isArray(m) ? m[ph.face ? ph.face.materialIndex : 0] : m;
+      if (mat) selectMaterial(mat, true);
+    }
+    return;
+  }
   let o = hits[0].object;
   while (o && !o.userData.lightId) o = o.parent;
   const def = o && lights.find((l) => l.id === o.userData.lightId);
@@ -774,6 +785,240 @@ prodRot.addEventListener('change', () => {
   productGroup.rotation.y = THREE.MathUtils.degToRad(parseFloat(prodRot.value));
   rebuildScene();
 });
+
+// ---------- 材質編輯 ----------
+// glTF 載入器只在有對應擴充時才給 MeshPhysicalMaterial，一般是 MeshStandardMaterial。
+// path tracer 讀得到 transmission / clearcoat / sheen 等屬性，但光柵化預覽要 Physical 才畫得出來，
+// 所以載入時統一升級。換掉材質物件之後必須 rebuildScene（setProduct 會做）；
+// 之後只改數值，呼叫 updateMaterials() 就夠了。
+const MAT_NUM_KEYS = ['metalness', 'roughness', 'transmission', 'ior', 'thickness', 'attenuationDistance',
+  'clearcoat', 'clearcoatRoughness', 'sheen', 'sheenRoughness', 'iridescence', 'specularIntensity',
+  'emissiveIntensity', 'opacity'];
+const MAT_COLOR_KEYS = ['color', 'emissive', 'sheenColor', 'attenuationColor', 'specularColor'];
+const MAT_MAP_KEYS = { map: '顏色貼圖', normalMap: '法線貼圖', roughnessMap: '粗糙度貼圖',
+  metalnessMap: '金屬度貼圖', emissiveMap: '自發光貼圖', aoMap: 'AO 貼圖' };
+
+function toPhysical(src) {
+  if (!src || src.isMeshPhysicalMaterial || !src.isMeshStandardMaterial) return src;
+  const p = new THREE.MeshPhysicalMaterial();
+  THREE.MeshStandardMaterial.prototype.copy.call(p, src); // 只複製 Standard 的欄位，Physical 的維持預設
+  p.defines = { STANDARD: '', PHYSICAL: '' };
+  src.dispose(); // 貼圖還在用，只釋放材質本身
+  return p;
+}
+
+function snapshotMaterial(m) {
+  const s = { num: {}, color: {}, maps: {}, transparent: m.transparent };
+  for (const k of MAT_NUM_KEYS) if (k in m) s.num[k] = m[k];
+  for (const k of MAT_COLOR_KEYS) if (m[k] && m[k].isColor) s.color[k] = m[k].clone();
+  for (const k of Object.keys(MAT_MAP_KEYS)) if (m[k]) s.maps[k] = m[k];
+  return s;
+}
+
+function upgradeMaterials(root) {
+  const cache = new Map(); // 共用的材質升級後仍然共用
+  const up = (m) => {
+    if (!cache.has(m)) {
+      const p = toPhysical(m);
+      if (p && !p.userData.__orig) p.userData.__orig = snapshotMaterial(p);
+      cache.set(m, p);
+    }
+    return cache.get(m);
+  };
+  root.traverse((o) => {
+    if (!o.isMesh || !o.material) return;
+    o.material = Array.isArray(o.material) ? o.material.map(up) : up(o.material);
+  });
+}
+
+// 同一幀內多次調整只上傳一次（updateMaterials 會重傳貼圖陣列，貼圖多的模型不便宜）
+let matDirty = false;
+function markMaterialsDirty() {
+  if (matDirty) return;
+  matDirty = true;
+  requestAnimationFrame(() => {
+    matDirty = false;
+    if (pathTracer._materials) pathTracer.updateMaterials();
+  });
+}
+
+const MAT_PRESETS = {
+  '拋光金屬': { metalness: 1, roughness: 0.06, transmission: 0, clearcoat: 0, sheen: 0 },
+  '霧面金屬': { metalness: 1, roughness: 0.4, transmission: 0, clearcoat: 0, sheen: 0 },
+  '亮面塑膠': { metalness: 0, roughness: 0.15, transmission: 0, clearcoat: 0.3, clearcoatRoughness: 0.05, sheen: 0 },
+  '霧面塑膠': { metalness: 0, roughness: 0.6, transmission: 0, clearcoat: 0, sheen: 0 },
+  '陶瓷': { metalness: 0, roughness: 0.25, transmission: 0, clearcoat: 1, clearcoatRoughness: 0.03, sheen: 0 },
+  '橡膠': { metalness: 0, roughness: 0.92, transmission: 0, clearcoat: 0, sheen: 0 },
+  '透明玻璃': { metalness: 0, roughness: 0, transmission: 1, ior: 1.5, thickness: 0.05, clearcoat: 0, sheen: 0, opacity: 1 },
+  '霧面玻璃': { metalness: 0, roughness: 0.35, transmission: 1, ior: 1.5, thickness: 0.05, clearcoat: 0, sheen: 0, opacity: 1 },
+  '絨布': { metalness: 0, roughness: 0.85, transmission: 0, clearcoat: 0, sheen: 1, sheenRoughness: 0.5 },
+};
+
+const matSelect = document.getElementById('matSelect');
+const matParamsEl = document.getElementById('matParams');
+let matList = [];
+let selectedMat = null;
+
+function refreshMaterialUI() {
+  const counts = new Map();
+  productGroup.traverse((o) => {
+    if (!o.isMesh || !o.material) return;
+    for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
+      counts.set(m, (counts.get(m) || 0) + 1);
+    }
+  });
+  matList = [...counts.keys()].filter((m) => m.isMeshStandardMaterial);
+  matSelect.innerHTML = '';
+  matList.forEach((m, i) => {
+    const opt = document.createElement('option');
+    opt.value = i;
+    opt.textContent = `${m.name || `材質 ${i + 1}`}（${counts.get(m)} 個網格）`;
+    matSelect.appendChild(opt);
+  });
+  if (!matList.includes(selectedMat)) selectedMat = matList[0] || null;
+  selectMaterial(selectedMat);
+}
+
+function selectMaterial(mat, fromClick) {
+  if (mat && !matList.includes(mat)) return;
+  selectedMat = mat;
+  if (mat) matSelect.value = matList.indexOf(mat);
+  renderMaterialParams();
+  if (fromClick) {
+    const sec = document.getElementById('matSection');
+    sec.open = true;
+    sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+}
+matSelect.addEventListener('change', () => selectMaterial(matList[+matSelect.value]));
+
+function colorRow(label, color, onChange) {
+  const row = document.createElement('div');
+  row.className = 'row';
+  const lab = document.createElement('label');
+  lab.textContent = label;
+  const input = document.createElement('input');
+  input.type = 'color';
+  input.value = '#' + color.getHexString();
+  input.addEventListener('input', () => onChange(input.value));
+  row.append(lab, input);
+  return row;
+}
+
+function checkRow(label, text, checked, onChange) {
+  const row = document.createElement('div');
+  row.className = 'row';
+  const lab = document.createElement('label');
+  lab.textContent = label;
+  const wrap = document.createElement('label');
+  wrap.style.cssText = 'width:auto;color:var(--text);display:flex;align-items:center;gap:6px;cursor:pointer;';
+  const chk = document.createElement('input');
+  chk.type = 'checkbox';
+  chk.checked = checked;
+  chk.addEventListener('change', () => onChange(chk.checked));
+  wrap.append(chk, text);
+  row.append(lab, wrap);
+  return row;
+}
+
+function subhead(text) {
+  const d = document.createElement('div');
+  d.className = 'subhead';
+  d.textContent = text;
+  return d;
+}
+
+function renderMaterialParams() {
+  matParamsEl.innerHTML = '';
+  const m = selectedMat;
+  if (!m) {
+    matParamsEl.innerHTML = '<div class="hint">目前的商品沒有可編輯的材質。</div>';
+    return;
+  }
+  const el = (node) => matParamsEl.appendChild(node);
+  const num = (key, fn) => (v) => { m[key] = v; if (fn) fn(v); markMaterialsDirty(); };
+  const col = (key) => (hex) => { m[key].set(hex); markMaterialsDirty(); };
+
+  // 預設材質：只改質感參數、保留顏色與貼圖
+  const presets = document.createElement('div');
+  presets.className = 'presets';
+  for (const [name, vals] of Object.entries(MAT_PRESETS)) {
+    const b = document.createElement('button');
+    b.textContent = name;
+    b.addEventListener('click', () => {
+      Object.assign(m, vals);
+      m.transparent = m.opacity < 1;
+      m.needsUpdate = true;
+      markMaterialsDirty();
+      renderMaterialParams();
+    });
+    presets.appendChild(b);
+  }
+  el(presets);
+
+  el(subhead('基本'));
+  el(colorRow('基底顏色', m.color, col('color')));
+  el(sliderRow('金屬度', 0, 1, 0.01, m.metalness, num2, num('metalness')));
+  el(sliderRow('粗糙度', 0, 1, 0.01, m.roughness, num2, num('roughness')));
+  el(sliderRow('高光強度', 0, 1, 0.01, m.specularIntensity, num2, num('specularIntensity')));
+  el(sliderRow('不透明度', 0, 1, 0.01, m.opacity, num2, num('opacity', (v) => {
+    const t = v < 1;
+    if (m.transparent !== t) { m.transparent = t; m.needsUpdate = true; }
+  })));
+
+  el(subhead('透明與折射'));
+  el(sliderRow('穿透', 0, 1, 0.01, m.transmission, num2, num('transmission')));
+  el(sliderRow('折射率 IOR', 1, 2.5, 0.01, m.ior, num2, num('ior')));
+  el(sliderRow('厚度', 0, 1, 0.005, m.thickness, num3, num('thickness')));
+  el(colorRow('吸收顏色', m.attenuationColor, col('attenuationColor')));
+  // 吸收距離：滑到最右 = 不吸收（Infinity）
+  const ADMAX = 5;
+  const adVal = isFinite(m.attenuationDistance) ? m.attenuationDistance : ADMAX;
+  el(sliderRow('吸收距離', 0.01, ADMAX, 0.01, adVal, (v) => (v >= ADMAX ? '∞' : num2(v)),
+    num('attenuationDistance', (v) => { if (v >= ADMAX) m.attenuationDistance = Infinity; })));
+
+  el(subhead('塗層與絨面'));
+  el(sliderRow('清漆層', 0, 1, 0.01, m.clearcoat, num2, num('clearcoat')));
+  el(sliderRow('清漆粗糙度', 0, 1, 0.01, m.clearcoatRoughness, num2, num('clearcoatRoughness')));
+  el(sliderRow('絨面', 0, 1, 0.01, m.sheen, num2, num('sheen')));
+  el(sliderRow('絨面粗糙度', 0, 1, 0.01, m.sheenRoughness, num2, num('sheenRoughness')));
+  el(colorRow('絨面顏色', m.sheenColor, col('sheenColor')));
+  el(sliderRow('薄膜虹彩', 0, 1, 0.01, m.iridescence, num2, num('iridescence')));
+
+  el(subhead('自發光'));
+  el(colorRow('發光顏色', m.emissive, col('emissive')));
+  el(sliderRow('發光強度', 0, 20, 0.1, m.emissiveIntensity, num1, num('emissiveIntensity')));
+
+  const orig = m.userData.__orig;
+  const mapKeys = orig ? Object.keys(orig.maps) : [];
+  if (mapKeys.length) {
+    el(subhead('貼圖'));
+    for (const k of mapKeys) {
+      el(checkRow(MAT_MAP_KEYS[k], '使用', !!m[k], (on) => {
+        m[k] = on ? orig.maps[k] : null;
+        m.needsUpdate = true; // 光柵化要重編 shader（USE_MAP 等 define）
+        markMaterialsDirty();
+      }));
+    }
+  }
+
+  const btns = document.createElement('div');
+  btns.className = 'btnrow';
+  const reset = document.createElement('button');
+  reset.textContent = '還原此材質';
+  reset.disabled = !orig;
+  reset.addEventListener('click', () => {
+    for (const [k, v] of Object.entries(orig.num)) m[k] = v;
+    for (const [k, c] of Object.entries(orig.color)) m[k].copy(c);
+    for (const [k, t] of Object.entries(orig.maps)) m[k] = t;
+    m.transparent = orig.transparent;
+    m.needsUpdate = true;
+    markMaterialsDirty();
+    renderMaterialParams();
+  });
+  btns.appendChild(reset);
+  el(btns);
+}
 
 // ---------- 環境 / 渲染 UI ----------
 function bindSlider(id, fmt, fn) {
@@ -1367,6 +1612,7 @@ window.__studio = {
   lens, applyLens, syncAutoFocus, renderAOV, aovToCanvas, preview, applyPreviewMode,
   render2D, renderRaster, buildGradientMap,
   DEMO_PRODUCTS, loadDemoProduct, productGroup,
+  getMatList: () => matList, selectMaterial, getSelectedMat: () => selectedMat,
   captureLinearRGB, linearToU16, encodeLinearDNG,
   getSelected: () => selected,
 };

@@ -79,6 +79,10 @@
   .light-item .type { color: var(--dim); font-size: 11px; }
   .hint { color: var(--dim); font-size: 11px; line-height: 1.5; margin-top: 6px; }
   input[type=file] { display: none; }
+  .presets { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin: 6px 0 8px; }
+  .presets button { padding: 4px 2px; }
+  .subhead { color: var(--dim); font-size: 11px; margin: 10px 0 2px; border-top: 1px solid var(--border); padding-top: 8px; }
+  .row input[type=checkbox] { accent-color: var(--accent); }
 </style>
 </head>
 <body>
@@ -110,6 +114,16 @@
         <div class="row"><label>旋轉</label><input type="range" id="prodRot" min="-180" max="180" step="1" value="0"><span class="val" id="prodRotV">0°</span></div>
         <div class="hint">支援 GLB / GLTF（含 Draco / KTX2 / Meshopt 壓縮）。
 .gltf 的貼圖和 .bin 是分開的檔案——請整批一起拖入或選取。載入後會自動置中縮放。</div>
+      </div>
+    </details>
+
+    <details open id="matSection">
+      <summary>材質</summary>
+      <div class="body">
+        <div class="row"><label>選擇材質</label><select id="matSelect"></select></div>
+        <div id="matParams"></div>
+        <div class="hint">也可以直接點畫面中的商品來選取它的材質。
+調整只改數值、不重建場景，path tracing 會立即重新累積。</div>
       </div>
     </details>
 
