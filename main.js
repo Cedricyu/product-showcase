@@ -483,7 +483,6 @@ let loadedSplat = null; // 檔案裡的原始資料，改朝上方向時重用
 function loadFiles(fileList) {
   const files = [...fileList], video = files.find(isVideoFile), file = files.find((f) => /\.(ply|splat)$/i.test(f.name));
   if (scanBusy) { setLoadMsg('⚠ 掃描進行中，請等它完成或先取消。', true); return; }
-  if (video && globalThis.STUDIO_HOSTED) { setLoadMsg('⚠ 網頁版不能掃描影片，請載入 .ply 或 .splat。', true); return; }
   if (video) { runScan(video); return; }
   if (!file) { setLoadMsg('⚠ 只支援 .ply／.splat（Gaussian splat）與影片檔。', true); return; }
   showLoading(true);
@@ -1101,38 +1100,7 @@ document.getElementById('btnView').addEventListener('click', () => {
 // （NEF 是 Nikon 專有的感光元件馬賽克格式，渲染輸出寫不出合法的 NEF；
 //   DNG 的 LinearRaw 才是規格允許、給已去馬賽克 RGB 用的 RAW 容器。）
 
-// 只含一個檔案、不壓縮的 zip
-async function zipOf(blob, name) {
-  const data = new Uint8Array(await blob.arrayBuffer()), file = new TextEncoder().encode(name);
-  let crc = -1;
-  for (const b of data) { crc ^= b; for (let k = 0; k < 8; k++) crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1)); }
-  const head = (central) => {
-    const v = new DataView(new ArrayBuffer(central ? 46 : 30)), o = central ? 2 : 0;
-    v.setUint32(0, central ? 0x02014b50 : 0x04034b50, true);
-    if (central) v.setUint16(4, 20, true);
-    v.setUint16(4 + o, 20, true); v.setUint16(12 + o, 0x21, true); // 日期欄不能是 0
-    v.setUint32(14 + o, ~crc >>> 0, true); v.setUint32(18 + o, data.length, true); v.setUint32(22 + o, data.length, true);
-    v.setUint16(26 + o, file.length, true);
-    return v;
-  };
-  const end = new DataView(new ArrayBuffer(22));
-  end.setUint32(0, 0x06054b50, true); end.setUint16(8, 1, true); end.setUint16(10, 1, true);
-  end.setUint32(12, 46 + file.length, true); end.setUint32(16, 30 + file.length + data.length, true);
-  return new Blob([head(false), file, data, head(true), file, end]);
-}
-
-// 在 Claude artifact 裡不能直接下載，要透過它的存檔功能，而且不收 .ply／.dng
-const hostSave = globalThis.STUDIO_HOSTED && window.claude?.use('downloads');
-async function saveInHost(blob, name) {
-  const host = await Promise.race([hostSave, new Promise((r) => setTimeout(r, 4000, null))]);
-  if (!host) { setLoadMsg('⚠ 從公開連結開啟時不能存檔。', true); return; }
-  try { await host.save({ filename: `${name}.zip`, data: await zipOf(blob, name) }); } catch (err) {
-    if (err.code !== 'declined') setLoadMsg(`⚠ 存檔失敗：${err.message || err.code}`, true);
-  }
-}
-
 function downloadBlob(blob, name) {
-  if (globalThis.STUDIO_HOSTED) { saveInHost(blob, name); return; }
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;

@@ -25,14 +25,6 @@ npm run build    # 產生 standalone.html
 `standalone.html` 是單一檔案，不需要伺服器。打光與輸出完全離線可用；
 **影片 3D 掃描需要網路**（AI 去背模型、求解器與 splat 訓練器從 CDN 載入，影片本身不會上傳）。
 
-### Claude artifact 版
-
-```bash
-npm run build:artifact   # 產生 dist/artifact/index.html
-```
-
-artifact 的頁面不能連外部網站，所以這一版沒有影片掃描，也不存 PNG；PLY 與 DNG 會包成 zip。
-
 ## 功能
 
 - **載入 splat**：把標準 3DGS 的 `.ply` 或 `.splat` 拖進畫面即可載入，自動置中、落地、縮放。

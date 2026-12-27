@@ -5,8 +5,7 @@
   "private": true,
   "scripts": {
     "start": "node serve.js",
-    "build": "node build.js",
-    "build:artifact": "node build.js --artifact"
+    "build": "node build.js"
   },
   "devDependencies": {
     "esbuild": "^0.28.1",
