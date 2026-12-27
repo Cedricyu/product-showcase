@@ -361,8 +361,9 @@ const VS = /* glsl */`
       }
     #endif
     vec4 clip = proj * cam;
-    gl_Position = vec4(clip.xy / clip.w + off * 2.0 / size, 0.0, 1.0);
+    gl_Position = vec4(clip.xy / clip.w + off * 2.0 / size, clamp(clip.z / clip.w, -1.0, 1.0), 1.0); // 深度只在有佈景時比對
     #ifdef DEPTH
+      gl_Position.z = 0.0;
       vDist = z;
     #endif
     #ifdef SHADOW

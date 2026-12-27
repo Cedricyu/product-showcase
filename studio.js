@@ -114,6 +114,7 @@ export class StudioRenderer {
     this.live = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType }); // 反鋸齒靠多格平均
     this.sum = new THREE.WebGLRenderTarget(1, 1, { type: renderer.extensions.has('EXT_float_blend') ? THREE.FloatType : THREE.HalfFloatType, depthBuffer: false,
       minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
+    this.scenery = null;
     this.blend = new FullScreenQuad(new THREE.ShaderMaterial({
       uniforms: { map: { value: this.live.texture }, w: { value: 1 } },
       vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4( position.xy, 0.0, 1.0 ); }',
@@ -147,6 +148,14 @@ export class StudioRenderer {
     c.near = Math.max(0.05, d - 2); c.far = d + 12;
     c.updateProjectionMatrix();
     L.shadow.bias = (-SHADOW_GAP * c.far * c.near) / ((c.far - c.near) * d * d);
+  }
+
+  // 佈景（可為 null）：環境遮蔽的範圍要涵蓋到它；splat 疊上去時也要被它擋住
+  setScenery(group) {
+    this.scenery = group;
+    const c = this.sky.shadow.camera, r = group ? 3.5 : 2;
+    Object.assign(c, { left: -r, right: r, top: r, bottom: -r });
+    c.updateProjectionMatrix();
   }
 
   // 燈光增減或開關後呼叫：重新配對探針。柔光箱優先拿陰影名額，因為編號必須從 0 開始連續
@@ -244,7 +253,18 @@ export class StudioRenderer {
     this.output.material.uniforms.map.value = this.sum.texture;
     r.setRenderTarget(null);
     this.output.render(r);
-    if (this.splat) this.splat.render(r, this.camera);
+    if (!this.splat) return;
+    const { scenery } = this, front = !!scenery;
+    this.splat.mat.depthTest = front;
+    if (front) { // 先只畫佈景的深度，不畫顏色
+      const mats = scenery.children.map((m) => m.material), ac = r.autoClear;
+      for (const m of scenery.children) m.material = m.userData.depth;
+      r.autoClear = false; r.clearDepth();
+      r.render(scenery, this.camera);
+      r.autoClear = ac;
+      scenery.children.forEach((m, i) => { m.material = mats[i]; });
+    }
+    this.splat.render(r, this.camera);
   }
 
   render() {

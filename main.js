@@ -4,6 +4,8 @@ import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
 import { scanVideo, buildMesh, drawMaskSheet, viewsOf, setMask, vote, surfaceOf } from './scan.js';
 import { StudioRenderer, gradientEnvironment, SAMPLES } from './studio.js';
+import { standGeometry, woodRings, SURFACES, loadScenery, buildScenery, designOf, themeNames } from './stage.js';
+import { loadSurface } from './assets.js';
 import { trainSplat, SplatView, canTrain, cutSubject, cutBelow, baseHeight, modelBox, silhouette, SplatDepth, readSplat, orient, densityVolume, toPly } from './splat.js';
 
 RectAreaLightUniformsLib.init();
@@ -41,7 +43,7 @@ controls.update();
 // 其餘直接透出背景色，所以沒有地平線，背景顏色也不受打光影響。
 const stage = new THREE.Group();
 scene.add(stage);
-const stand = { shape: 'round', size: 1.7, height: 0.3, bg: '#d9dade' };
+const stand = { shape: 'round', surface: '', size: 1.7, height: 0.3, bg: '#d9dade' };
 const standMat = new THREE.MeshStandardMaterial({ color: 0xf1f1f3, roughness: 0.55, metalness: 0 });
 standMat.defines.STAGE = ''; // 吃「影子濃度」，見 studio.js
 const standMesh = new THREE.Mesh(new THREE.BufferGeometry(), standMat);
@@ -50,35 +52,64 @@ floor.userData.noShadow = true; // 自己不投影，只接影子
 floor.receiveShadow = true;
 stage.add(standMesh, floor);
 
-function standGeometry({ shape, size, height }) {
-  const r = size / 2, b = Math.min(0.025, height / 3); // b：邊緣倒角，才會有一圈高光
-  if (shape === 'square') {
-    const s = new THREE.Shape(), q = r - b, c = 0.06; // 圓角方形
-    s.moveTo(-q + c, -q);
-    s.lineTo(q - c, -q); s.absarc(q - c, -q + c, c, -Math.PI / 2, 0);
-    s.lineTo(q, q - c); s.absarc(q - c, q - c, c, 0, Math.PI / 2);
-    s.lineTo(-q + c, q); s.absarc(-q + c, q - c, c, Math.PI / 2, Math.PI);
-    s.lineTo(-q, -q + c); s.absarc(-q + c, -q + c, c, Math.PI, Math.PI * 1.5);
-    return new THREE.ExtrudeGeometry(s, { depth: height - 2 * b, bevelSize: b, bevelThickness: b, bevelSegments: 5, curveSegments: 10 })
-      .rotateX(-Math.PI / 2).translate(0, b - height, 0);
-  }
-  const pts = [[0, -height], [r, -height], [r, -height], [r, -b]];
-  for (let i = 0; i <= 6; i++) { const a = (i / 6) * Math.PI / 2; pts.push([r - b + b * Math.cos(a), -b + b * Math.sin(a)]); }
-  pts.push([r - b, 0], [0, 0]);
-  return new THREE.LatheGeometry(pts.map((p) => new THREE.Vector2(...p)), 96);
-}
+// 佈景環境，見 stage.js。theme 空白 = 只有純色背景
+const scenery = { theme: '', seed: 1, amount: 1, design: null, assets: null, built: null, group: new THREE.Group() };
+stage.add(scenery.group);
+const barkMat = standMat.clone(); // 原木切片的側面
+barkMat.defines = { ...standMat.defines };
 
 function buildStand() {
   standMesh.geometry.dispose();
   standMesh.visible = stand.shape !== 'none';
   if (standMesh.visible) standMesh.geometry = standGeometry(stand);
-  floor.position.y = standMesh.visible ? -stand.height : 0;
+  standMesh.material = !standMesh.geometry.groups.length ? standMat : [standMat, stand.shape === 'wood' ? barkMat : standMat];
+  floor.position.y = scenery.group.position.y = standMesh.visible ? -stand.height : 0;
+}
+
+// 展示台的表面：素色或掃描材質。原木切片固定用年輪加樹皮
+const PLAIN = { map: null, normalMap: null, aoMap: null, roughnessMap: null };
+async function applySurface() {
+  const { shape, surface } = stand, wood = shape === 'wood';
+  const maps = wood ? await loadSurface('bark_brown_02') : surface ? await loadSurface(surface) : PLAIN;
+  if (stand.shape !== shape || stand.surface !== surface) return; // 載入期間又換了
+  Object.assign(standMat, wood ? { ...PLAIN, map: woodRings() } : maps);
+  if (wood) Object.assign(barkMat, maps, { roughness: 1 });
+  standMat.needsUpdate = barkMat.needsUpdate = true;
+  invalidate();
+}
+
+function buildEnvironment() {
+  const { group, theme, design, assets } = scenery;
+  if (scenery.built) scenery.built.dispose();
+  group.clear(); scenery.built = null;
+  floor.visible = !theme;
+  if (theme) {
+    const b = scenery.built = buildScenery({ ...scenery, design, assets, R: standMesh.visible ? stand.size / 2 : 0.6 });
+    group.add(b.land, b.things);
+  }
+  studio.setScenery(theme ? scenery.built.things : null);
+  invalidate();
 }
 
 function applyBackdrop() { // 上方略暗的同色漸層，比單一平色有空間感
-  if (scene.background) scene.background.dispose();
+  if (scene.background && scene.background.isDataTexture && scene.background !== scene.environment) scene.background.dispose();
   const c = new THREE.Color(stand.bg);
-  scene.background = gradientEnvironment(c.clone().multiplyScalar(0.72), c, 1);
+  const sky = scenery.theme && scenery.assets.sky;
+  if (sky) { // 實景全景：背景與環境光用同一張，轉到太陽跟主燈（左前方）同一側
+    scene.background = scene.environment = sky.tex;
+    scene.backgroundRotation.y = scene.environmentRotation.y = -0.66 - sky.sun + scenery.design.turn;
+  } else {
+    scene.background = gradientEnvironment(c.clone().multiplyScalar(0.72), c, 1);
+    scene.environment = envTex;
+    scene.environmentRotation.y = scene.backgroundRotation.y = 0;
+  }
+  scene.backgroundIntensity = sky ? sky.gain * 0.5 : 1;
+  applyEnvLight();
+}
+const envLight = { value: 0.7 };
+function applyEnvLight() { // 各張全景的曝光差很多，先換算成和預設天光一樣亮
+  const sky = scenery.theme && scenery.assets.sky;
+  scene.environmentIntensity = envLight.value * (sky ? sky.gain * 0.4 : 1);
 }
 buildStand();
 applyBackdrop();
@@ -938,6 +969,10 @@ function renderMaterialParams() {
 }
 
 // ---------- 環境 / 渲染 UI ----------
+function surfaceChanged() {
+  document.getElementById('rowSurface').style.display = ['wood', 'none'].includes(stand.shape) ? 'none' : '';
+  applySurface().catch((err) => { console.error(err); setLoadMsg('⚠ 展示台材質載入失敗，請檢查網路。', true); });
+}
 function bindSlider(id, fmt, fn) {
   const input = document.getElementById(id);
   const val = document.getElementById(id + 'V');
@@ -949,14 +984,64 @@ function bindSlider(id, fmt, fn) {
 }
 
 bindSlider('envInt', num2, (v) => {
-  scene.environmentIntensity = v;
+  envLight.value = v; applyEnvLight();
   invalidate();
 });
 for (const [id, key] of [['shDense', 'density'], ['shSoft', 'softness']]) bindSlider(id, num2, (v) => { studio[key] = v; invalidate(); });
+{
+  const pick = document.getElementById('envTheme'), byId = (id) => document.getElementById(id);
+  for (const [id, name] of themeNames) pick.add(new Option(name, id));
+  for (const [id, name] of Object.entries(SURFACES)) byId('standSurface').add(new Option(name, id));
+  const say = (text, warn) => { byId('envMsg').textContent = text; byId('envMsg').style.color = warn ? '#e8a13c' : 'var(--dim)'; };
+  const phone = matchMedia('(pointer: coarse)').matches;
+  // 佈景自帶展示台的造型與材質；換回純色背景時還原成原本的
+  let plain = null, job = 0;
+  const apply = ({ bg = stand.bg, color, shape, surface, height }) => {
+    Object.assign(stand, { bg, shape, surface, height });
+    standMat.color.set(color); barkMat.color.set(color);
+    for (const [id, v] of [['bgColor', bg], ['standColor', '#' + standMat.color.getHexString()], ['standShape', shape], ['standSurface', surface], ['standHeight', height]]) byId(id).value = v;
+    byId('standHeightV').textContent = num2(height);
+    applyBackdrop(); buildStand(); surfaceChanged();
+  };
+  const generate = async (theme) => {
+    const mine = ++job;
+    if (theme) {
+      const seed = Math.floor(Math.random() * 1e9), design = designOf(theme, seed);
+      say('載入實景素材…');
+      try { // 新的載好才換掉舊的
+        const assets = await loadScenery(theme, design, phone ? '1k' : '2k', (n, all) => { if (mine === job) say(`載入實景素材… ${n}/${all}`); });
+        if (mine !== job) return;
+        plain ||= { bg: stand.bg, color: '#' + standMat.color.getHexString(), shape: stand.shape, surface: stand.surface, height: stand.height };
+        Object.assign(scenery, { theme, seed, design, assets });
+        apply(design);
+      } catch (err) {
+        console.error(err);
+        if (mine === job) { job++; say('⚠ 素材載入失敗，請檢查網路後再試一次。', true); pick.value = scenery.theme; }
+        return;
+      }
+    } else { scenery.theme = ''; if (plain) apply(plain); plain = null; }
+    say('');
+    byId('rowEnvAmount').style.display = theme ? '' : 'none';
+    byId('rowBg').style.display = theme && scenery.design.sky ? 'none' : '';
+    buildEnvironment();
+  };
+  pick.addEventListener('change', () => generate(pick.value));
+  byId('btnEnv').addEventListener('click', () => {
+    if (!pick.value) pick.value = themeNames[Math.floor(Math.random() * themeNames.length)][0];
+    generate(pick.value);
+  });
+  byId('envAmount').addEventListener('change', (e) => { scenery.amount = +e.target.value; buildEnvironment(); });
+  bindSlider('envAmount', num1, () => {});
+  if (phone) { // 手機少放一些
+    byId('envAmount').value = scenery.amount = 0.6; byId('envAmountV').textContent = '0.6';
+  }
+  byId('standSize').addEventListener('change', () => { if (scenery.theme) buildEnvironment(); });
+}
 for (const [id, fn] of Object.entries({
   bgColor: (v) => { stand.bg = v; applyBackdrop(); },
-  standColor: (v) => standMat.color.set(v),
-  standShape: (v) => { stand.shape = v; buildStand(); },
+  standColor: (v) => { standMat.color.set(v); barkMat.color.set(v); },
+  standShape: (v) => { stand.shape = v; buildStand(); surfaceChanged(); },
+  standSurface: (v) => { stand.surface = v; surfaceChanged(); },
 })) document.getElementById(id).addEventListener('input', (e) => { fn(e.target.value); invalidate(); });
 bindSlider('standSize', num2, (v) => { stand.size = v; buildStand(); invalidate(); });
 bindSlider('standHeight', num2, (v) => { stand.height = v; buildStand(); invalidate(); });
@@ -1107,7 +1192,7 @@ animate();
 window.__studio = {
   THREE, studio, scene, camera, renderer, lights, helperMap, tc, overlayScene,
   fx, applyFx,
-  loadFiles, productGroup,
+  loadFiles, productGroup, scenery,
   runScan, getScan: () => ({ data: scanData, root: scanRoot, splat: scanSplat }), getMatList: () => matList, selectMaterial, getSelectedMat: () => selectedMat,
   getSelected: () => selected,
 };
