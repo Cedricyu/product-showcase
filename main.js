@@ -12,7 +12,7 @@ RectAreaLightUniformsLib.init();
 const viewport = document.getElementById('viewport');
 const statusEl = document.getElementById('status');
 
-const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1;
 viewport.appendChild(renderer.domElement);
@@ -138,10 +138,6 @@ const invalidate = () => studio.invalidate(); // 場景、燈光、材質、視�
 
 let scanBusy = false; // 3D 掃描計算中：讓出 GPU 與主執行緒
 
-// 渲染模式狀態。必須宣告在這裡——UI 區塊在檔案中段就會呼叫
-// syncRenderModeRows()，若宣告留在後面的渲染區塊會落入 TDZ 而拋錯。
-const render2D = { mode: 'studio', bands: 4, outline: 0.012, outlineColor: '#141414' };
-
 function showLoading(v) {
   document.getElementById('loading').style.display = v ? 'flex' : 'none';
 }
@@ -157,7 +153,7 @@ let selected = null;
 
 const TYPE_NAME = { softbox: '柔光箱', spot: '聚光燈', point: '點光源' };
 
-// ---------- 燈光位置圖示與拖曳（獨立覆蓋層，不會出現在輸出照片） ----------
+// ---------- 燈光位置圖示與拖曳（獨立覆蓋層） ----------
 const overlayScene = new THREE.Scene();
 const helpersGroup = new THREE.Group();
 overlayScene.add(helpersGroup);
@@ -607,7 +603,7 @@ async function meshFromScan() {
   showScan();
 }
 
-// 有 splat 時網格仍在場景裡，只是不畫出來：splat 打光用的法線、卡通模式和 AI 條件圖都靠它。沒有 WebGPU 時才直接顯示網格
+// 有 splat 時網格仍在場景裡，只是不畫出來：splat 打光用的法線靠它。沒有 WebGPU 時才直接顯示網格
 function showSplat() {
   const mesh = scanRoot && scanRoot.getObjectByName('3D 掃描');
   if (!mesh || scanRoot.parent !== productGroup) return;
@@ -618,7 +614,7 @@ function showSplat() {
     if (!view.lit) view.lightBy(mesh.geometry, renderer.extensions.has('EXT_float_blend'));
     view.mat.uniforms.relight.value = +scanEl('scanRelight').value;
     scanRoot.add(view.anchor);
-    // 以 splat 的底部落地：網格底下常有重建的碎塊，照它落地 splat 會浮起來。兩者一起移，條件圖才對得上
+    // 以 splat 的底部落地：網格底下常有重建的碎塊，照它落地 splat 會浮起來。兩者一起移，打光才對得上
     scanRoot.position.y = -view.bottom * scanRoot.scale.y;
   }
   mesh.material.colorWrite = mesh.material.depthWrite = !on;
@@ -965,14 +961,9 @@ for (const [id, fn] of Object.entries({
 bindSlider('standSize', num2, (v) => { stand.size = v; buildStand(); invalidate(); });
 bindSlider('standHeight', num2, (v) => { stand.height = v; buildStand(); invalidate(); });
 bindSlider('standRough', num2, (v) => { standMat.roughness = v; invalidate(); });
-bindSlider('exposure', num2, (v) => {
-  renderer.toneMappingExposure = v;
-});
 
 // ---------- 濾鏡（後製調色） ----------
-// 疊在成品上的後製，不用重新計算，兩種渲染模式都適用。
-// 預覽用 CSS filter（畫布）＋兩個疊層（soft-light 色溫、暗角）；
-// 存 PNG 時用 2D canvas 的 ctx.filter 與同樣的混色公式重畫一次，兩邊在 Chromium 走同一套濾鏡實作。
+// 疊在成品上的後製，不用重新計算：CSS filter（畫布）＋兩個疊層（soft-light 色溫、暗角）。
 const FX_DEFAULT = { brightness: 1, contrast: 1, saturate: 1, hue: 0, warmth: 0, grayscale: 0, sepia: 0, vignette: 0 };
 const fx = { on: true, ...FX_DEFAULT };
 
@@ -1021,38 +1012,6 @@ function applyFx() {
   }
 }
 
-// 把目前畫面套上濾鏡畫到新畫布（存 PNG 用）；沒有濾鏡就直接回傳原畫布
-function canvasWithFx(src) {
-  if (!fxActive()) return src;
-  const w = src.width, h = src.height;
-  const cv = document.createElement('canvas');
-  cv.width = w; cv.height = h;
-  const ctx = cv.getContext('2d');
-  ctx.filter = fxCss();
-  ctx.drawImage(src, 0, 0);
-  ctx.filter = 'none';
-  if (fx.warmth !== 0) {
-    ctx.globalCompositeOperation = 'soft-light';
-    ctx.fillStyle = `rgba(${fxTintColor()},${Math.abs(fx.warmth)})`;
-    ctx.fillRect(0, 0, w, h);
-    ctx.globalCompositeOperation = 'source-over';
-  }
-  if (fx.vignette > 0) {
-    // 單位圓縮放成畫面比例的橢圓；farthest-corner 的半徑在單位座標下是 √2
-    ctx.save();
-    ctx.translate(w / 2, h / 2);
-    ctx.scale(w / 2, h / 2);
-    const R = Math.SQRT2;
-    const g = ctx.createRadialGradient(0, 0, 0, 0, 0, R);
-    g.addColorStop(FX_VIG_INNER, 'rgba(0,0,0,0)');
-    g.addColorStop(1, `rgba(0,0,0,${fx.vignette * 0.85})`);
-    ctx.fillStyle = g;
-    ctx.fillRect(-1, -1, 2, 2);
-    ctx.restore();
-  }
-  return cv;
-}
-
 function syncFxUI() {
   for (const [id, [key, fmt]] of Object.entries(FX_SLIDERS)) {
     document.getElementById(id).value = fx[key];
@@ -1079,40 +1038,7 @@ document.getElementById('fxOn').addEventListener('change', (e) => { fx.on = e.ta
   }
 }
 
-// ---------- 渲染模式 UI ----------
-function syncRenderModeRows() {
-  const toon = render2D.mode === 'toon';
-  for (const id of ['rowToonBands', 'rowToonOutline', 'rowToonColor']) {
-    document.getElementById(id).style.display = toon ? '' : 'none';
-  }
-}
-document.getElementById('renderMode').addEventListener('change', (e) => {
-  render2D.mode = e.target.value;
-  invalidate();
-  syncRenderModeRows();
-});
-bindSlider('toonBands', (v) => `${Math.round(v)}`, (v) => {
-  render2D.bands = v;
-  buildGradientMap(v);
-});
-bindSlider('toonOutline', num3, (v) => { render2D.outline = v; });
-document.getElementById('toonColor').addEventListener('input', (e) => {
-  render2D.outlineColor = e.target.value;
-});
-syncRenderModeRows();
-
-document.getElementById('btnView').addEventListener('click', () => {
-  camera.position.set(1.8, 1.25, 3.2);
-  controls.target.set(0, 0.45, 0);
-  controls.update();
-});
-// ---------- 輸出：PNG（螢幕所見）與 DNG（線性 RAW） ----------
-// PNG 存的是畫面：已色調映射、8-bit、亮部已壓縮。
-// DNG 存的是多格平均緩衝裡「色調映射之前」的 32-bit 浮點輻射值，
-// 亮部保留額外寬容度，可以在 Lightroom / Camera Raw 用曝光與高光還原救回來。
-// （NEF 是 Nikon 專有的感光元件馬賽克格式，渲染輸出寫不出合法的 NEF；
-//   DNG 的 LinearRaw 才是規格允許、給已去馬賽克 RGB 用的 RAW 容器。）
-
+// ---------- 存檔 ----------
 function downloadBlob(blob, name) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -1127,288 +1053,6 @@ const stamp = () => {
   return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
 };
 
-document.getElementById('btnSave').addEventListener('click', () => {
-  drawClean(); // 重繪一次乾淨畫面，照片裡不含燈光圖示
-  // 濾鏡在預覽時是 CSS，不在畫布像素裡，所以輸出時要再套一次
-  canvasWithFx(renderer.domElement).toBlob((b) => downloadBlob(b, `showcase-${stamp()}.png`), 'image/png');
-});
-
-// 白點之上保留 3 級亮部空間：線性 1.0 → 8192，到 65535 前還有 3 EV 沒被裁掉
-const DNG_HEADROOM_STOPS = 3;
-
-function linearToU16(w, h, src, exposure) {
-  const scale = 65535 / Math.pow(2, DNG_HEADROOM_STOPS);
-  const out = new Uint16Array(w * h * 3);
-  for (let y = 0; y < h; y++) {
-    const s0 = (h - 1 - y) * w * 4; // WebGL 由下往上、TIFF 由上往下，這裡翻轉
-    const d0 = y * w * 3;
-    for (let x = 0; x < w; x++) {
-      const s = s0 + x * 4, d = d0 + x * 3;
-      for (let c = 0; c < 3; c++) {
-        const v = Math.round(Math.max(0, src[s + c]) * exposure * scale);
-        out[d + c] = v > 65535 ? 65535 : v;
-      }
-    }
-  }
-  return out;
-}
-
-const TT = { BYTE: 1, ASCII: 2, SHORT: 3, LONG: 4, RATIONAL: 5, SRATIONAL: 10 };
-const TT_SIZE = { 1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 10: 8 };
-
-function encodeLinearDNG(w, h, u16) {
-  const ascii = (s) => {
-    const b = [];
-    for (let i = 0; i < s.length; i++) b.push(s.charCodeAt(i) & 0x7f);
-    b.push(0);
-    return b;
-  };
-  const now = new Date(), p = (n) => String(n).padStart(2, '0');
-  const dateStr = `${now.getFullYear()}:${p(now.getMonth() + 1)}:${p(now.getDate())} ` +
-    `${p(now.getHours())}:${p(now.getMinutes())}:${p(now.getSeconds())}`;
-
-  // ColorMatrix1：XYZ(D65) → 線性 sRGB。我們的資料就是 sRGB 原色的線性值。
-  const CM = [32406, 10000, -15372, 10000, -4986, 10000,
-    -9689, 10000, 18758, 10000, 415, 10000,
-    557, 10000, -2040, 10000, 10570, 10000];
-
-  const imageBytes = w * h * 3 * 2;
-  const e = (tag, type, values) => ({ tag, type, values });
-  const entries = [
-    e(254, TT.LONG, [0]),                 // NewSubfileType：主影像
-    e(256, TT.LONG, [w]),
-    e(257, TT.LONG, [h]),
-    e(258, TT.SHORT, [16, 16, 16]),       // BitsPerSample
-    e(259, TT.SHORT, [1]),                // Compression：無壓縮
-    e(262, TT.SHORT, [34892]),            // PhotometricInterpretation：LinearRaw
-    e(271, TT.ASCII, ascii('Product Showcase')),
-    e(272, TT.ASCII, ascii('Studio Renderer')),
-    e(273, TT.LONG, [0]),                 // StripOffsets：排版後填入
-    e(274, TT.SHORT, [1]),                // Orientation
-    e(277, TT.SHORT, [3]),                // SamplesPerPixel
-    e(278, TT.LONG, [h]),                 // RowsPerStrip
-    e(279, TT.LONG, [imageBytes]),        // StripByteCounts
-    e(284, TT.SHORT, [1]),                // PlanarConfiguration：交錯
-    e(305, TT.ASCII, ascii('Product Showcase')),
-    e(306, TT.ASCII, ascii(dateStr)),
-    e(50706, TT.BYTE, [1, 4, 0, 0]),      // DNGVersion
-    e(50707, TT.BYTE, [1, 1, 0, 0]),      // DNGBackwardVersion
-    e(50708, TT.ASCII, ascii('Product Showcase Linear')),
-    e(50717, TT.LONG, [65535, 65535, 65535]), // WhiteLevel
-    e(50721, TT.SRATIONAL, CM),           // ColorMatrix1
-    e(50728, TT.RATIONAL, [1, 1, 1, 1, 1, 1]), // AsShotNeutral：資料已白平衡
-    e(50730, TT.SRATIONAL, [DNG_HEADROOM_STOPS, 1]), // BaselineExposure：補回亮部空間
-    e(50778, TT.SHORT, [21]),             // CalibrationIlluminant1：D65
-  ].sort((a, b) => a.tag - b.tag);        // TIFF 要求 tag 遞增
-
-  const countOf = (x) => (x.type === TT.RATIONAL || x.type === TT.SRATIONAL)
-    ? x.values.length / 2 : x.values.length;
-  const bytesOf = (x) => countOf(x) * TT_SIZE[x.type];
-
-  // 排版：檔頭 → IFD → 放不進 4 bytes 的值 → 影像資料
-  let off = 8 + 2 + entries.length * 12 + 4;
-  for (const x of entries) {
-    const b = bytesOf(x);
-    if (b > 4) { x.offset = off; off += b + (b % 2); }
-  }
-  const imageStart = off + (off % 2);
-  entries.find((x) => x.tag === 273).values = [imageStart];
-
-  const buf = new ArrayBuffer(imageStart + imageBytes);
-  const dv = new DataView(buf);
-  dv.setUint16(0, 0x4949, true);  // 'II' 小端序
-  dv.setUint16(2, 42, true);
-  dv.setUint32(4, 8, true);
-  dv.setUint16(8, entries.length, true);
-
-  const writeVals = (pos, x) => {
-    const v = x.values;
-    if (x.type === TT.BYTE || x.type === TT.ASCII) {
-      for (let i = 0; i < v.length; i++) dv.setUint8(pos + i, v[i]);
-    } else if (x.type === TT.SHORT) {
-      for (let i = 0; i < v.length; i++) dv.setUint16(pos + i * 2, v[i], true);
-    } else if (x.type === TT.LONG) {
-      for (let i = 0; i < v.length; i++) dv.setUint32(pos + i * 4, v[i], true);
-    } else { // RATIONAL / SRATIONAL：分子、分母各一個 LONG
-      const set = x.type === TT.RATIONAL
-        ? (o, n) => dv.setUint32(o, n, true)
-        : (o, n) => dv.setInt32(o, n, true);
-      for (let i = 0; i < v.length; i += 2) {
-        set(pos + i * 4, v[i]);
-        set(pos + i * 4 + 4, v[i + 1]);
-      }
-    }
-  };
-
-  entries.forEach((x, i) => {
-    const p0 = 10 + i * 12;
-    dv.setUint16(p0, x.tag, true);
-    dv.setUint16(p0 + 2, x.type, true);
-    dv.setUint32(p0 + 4, countOf(x), true);
-    if (bytesOf(x) > 4) {
-      dv.setUint32(p0 + 8, x.offset, true);
-      writeVals(x.offset, x);
-    } else {
-      writeVals(p0 + 8, x); // 塞得下就直接內嵌，靠左對齊
-    }
-  });
-
-  new Uint16Array(buf, imageStart, w * h * 3).set(u16);
-  return new Blob([buf], { type: 'image/x-adobe-dng' });
-}
-
-document.getElementById('btnSaveRaw').addEventListener('click', (ev) => {
-  const btn = ev.target;
-  const label = btn.textContent;
-  btn.disabled = true;
-  btn.textContent = '產生中…';
-  // 讓瀏覽器先畫出按鈕狀態；編碼幾百萬像素會卡住主執行緒
-  setTimeout(() => {
-    try {
-      const { w, h, src } = studio.readLinear();
-      const u16 = linearToU16(w, h, src, renderer.toneMappingExposure);
-      downloadBlob(encodeLinearDNG(w, h, u16), `showcase-${stamp()}.dng`);
-    } catch (err) {
-      console.error(err);
-      alert('DNG 輸出失敗：' + (err.message || err));
-    } finally {
-      btn.disabled = false;
-      btn.textContent = label;
-    }
-  }, 30);
-});
-
-// ---------- AI 生成用條件圖 ----------
-// image gen model 沒辦法從單張圖可靠地換角度，但也不需要——角度由攝影棚決定。
-// 這三張圖是把「這個角度」精確交給 AI 的橋樑：depth 與 normal 是 ControlNet 的
-// 標準條件輸入，遮罩用來去背或局部重繪。全部用目前鏡頭與畫布尺寸算，與 PNG 成品像素對齊。
-const AOV_VS = /* glsl */`
-  varying vec3 vN;
-  varying float vZ;
-  void main() {
-    vN = normalize(normalMatrix * normal);
-    vec4 mv = modelViewMatrix * vec4(position, 1.0);
-    vZ = -mv.z;
-    gl_Position = projectionMatrix * mv;
-  }`;
-
-const aovDepthMat = new THREE.ShaderMaterial({
-  vertexShader: AOV_VS,
-  fragmentShader: `varying vec3 vN; varying float vZ;
-    void main() { gl_FragColor = vec4(vZ, 0.0, 0.0, 1.0); }`,
-});
-const aovNormalMat = new THREE.ShaderMaterial({
-  vertexShader: AOV_VS,
-  fragmentShader: `varying vec3 vN; varying float vZ;
-    void main() { gl_FragColor = vec4(normalize(vN) * 0.5 + 0.5, 1.0); }`,
-});
-const aovMaskMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
-
-function renderAOV(kind) {
-  const w = renderer.domElement.width, h = renderer.domElement.height;
-  if (!w || !h) throw new Error('畫布尺寸為 0，視窗可能被最小化或摺疊');
-  const isDepth = kind === 'depth';
-  const rt = new THREE.WebGLRenderTarget(w, h, {
-    type: isDepth ? THREE.FloatType : THREE.UnsignedByteType,
-    format: THREE.RGBAFormat,
-    minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter,
-    depthBuffer: true,
-  });
-  const prevTarget = renderer.getRenderTarget();
-  const prevBg = scene.background;
-  const prevClear = new THREE.Color();
-  renderer.getClearColor(prevClear);
-  const prevAlpha = renderer.getClearAlpha();
-  const prevStage = stage.visible;
-
-  scene.background = null; // 背景清成 0，這樣「沒有幾何」可以被明確辨認
-  if (kind === 'mask') stage.visible = false;
-  scene.overrideMaterial = isDepth ? aovDepthMat : (kind === 'normal' ? aovNormalMat : aovMaskMat);
-
-  renderer.setRenderTarget(rt);
-  renderer.setClearColor(0x000000, 1);
-  renderer.clear();
-  renderer.render(scene, camera);
-
-  const buf = isDepth ? new Float32Array(w * h * 4) : new Uint8Array(w * h * 4);
-  renderer.readRenderTargetPixels(rt, 0, 0, w, h, buf);
-
-  scene.overrideMaterial = null;
-  scene.background = prevBg;
-  stage.visible = prevStage;
-  renderer.setRenderTarget(prevTarget);
-  renderer.setClearColor(prevClear, prevAlpha);
-  rt.dispose();
-  return { w, h, buf };
-}
-
-function aovToCanvas(kind) {
-  const { w, h, buf } = renderAOV(kind);
-  const cv = document.createElement('canvas');
-  cv.width = w; cv.height = h;
-  const ctx = cv.getContext('2d');
-  const img = ctx.createImageData(w, h);
-  let range = null;
-
-  if (kind === 'depth') {
-    let mn = Infinity, mx = -Infinity;
-    for (let i = 0; i < buf.length; i += 4) {
-      const d = buf[i];
-      if (d > 0) { if (d < mn) mn = d; if (d > mx) mx = d; }
-    }
-    if (!isFinite(mn)) { mn = 0; mx = 1; }
-    range = [mn, mx];
-    const span = Math.max(mx - mn, 1e-6);
-    for (let y = 0; y < h; y++) {
-      const s0 = (h - 1 - y) * w * 4, d0 = y * w * 4; // WebGL 由下往上，影像由上往下
-      for (let x = 0; x < w; x++) {
-        const d = buf[s0 + x * 4];
-        const v = d > 0 ? Math.round(255 * (1 - (d - mn) / span)) : 0; // 近 = 白，背景 = 黑
-        const t = d0 + x * 4;
-        img.data[t] = img.data[t + 1] = img.data[t + 2] = v;
-        img.data[t + 3] = 255;
-      }
-    }
-  } else {
-    for (let y = 0; y < h; y++) {
-      const s0 = (h - 1 - y) * w * 4, d0 = y * w * 4;
-      for (let x = 0; x < w; x++) {
-        const s = s0 + x * 4, t = d0 + x * 4;
-        if (kind === 'mask') {
-          const v = buf[s] > 127 ? 255 : 0;
-          img.data[t] = img.data[t + 1] = img.data[t + 2] = v;
-        } else {
-          img.data[t] = buf[s]; img.data[t + 1] = buf[s + 1]; img.data[t + 2] = buf[s + 2];
-        }
-        img.data[t + 3] = 255;
-      }
-    }
-  }
-  ctx.putImageData(img, 0, 0);
-  return { canvas: cv, range, w, h };
-}
-
-const AOV_LABEL = { depth: '深度圖', normal: '法線圖', mask: '遮罩' };
-function exportAOV(kind) {
-  const msg = document.getElementById('aovMsg');
-  try {
-    const { canvas, range, w, h } = aovToCanvas(kind);
-    canvas.toBlob((b) => downloadBlob(b, `showcase-${stamp()}-${kind}.png`), 'image/png');
-    let text = `已匯出${AOV_LABEL[kind]}（${w}×${h}）`;
-    if (range) text += `　深度範圍 ${range[0].toFixed(2)}–${range[1].toFixed(2)}（近=白）`;
-    msg.textContent = text;
-    msg.style.color = 'var(--dim)';
-  } catch (err) {
-    console.error(err);
-    msg.textContent = '⚠ 匯出失敗：' + (err.message || err);
-    msg.style.color = '#e8a13c';
-  }
-}
-document.getElementById('btnDepth').addEventListener('click', () => exportAOV('depth'));
-document.getElementById('btnNormal').addEventListener('click', () => exportAOV('normal'));
-document.getElementById('btnMask').addEventListener('click', () => exportAOV('mask'));
-
-// ---------- 尺寸 / 迴圈 ----------
 function resize() {
   const w = viewport.clientWidth, h = viewport.clientHeight;
   renderer.setSize(w, h, false);
@@ -1427,94 +1071,6 @@ window.addEventListener('resize', () => {
   resizeTimer = setTimeout(resize, 150);
 });
 
-// ---------- 卡通著色 ----------
-// Toon 本質上是光柵化的技法：把連續的光照量化成幾個色階，再加描邊。
-// 所以這裡是另一條渲染路徑，而不是疊在成品上的濾鏡。
-// （狀態物件 render2D 宣告在檔案前段，因為 UI 區塊會先用到它）
-
-// 階調貼圖：決定光照被切成幾段。NearestFilter 才會是硬邊的色階。
-let gradientMap = null;
-function buildGradientMap(bands) {
-  if (gradientMap) gradientMap.dispose();
-  const n = Math.max(2, bands | 0);
-  const data = new Uint8Array(n);
-  for (let i = 0; i < n; i++) data[i] = Math.round((i / (n - 1)) * 255);
-  gradientMap = new THREE.DataTexture(data, n, 1, THREE.RedFormat);
-  gradientMap.minFilter = gradientMap.magFilter = THREE.NearestFilter;
-  gradientMap.needsUpdate = true;
-  toonMats.clear(); // 階調換了，快取的材質要重建
-  return gradientMap;
-}
-
-const toonMats = new Map();   // 原材質 → MeshToonMaterial
-function toonMaterial(src) {
-  let m = toonMats.get(src);
-  if (!m) {
-    m = new THREE.MeshToonMaterial({
-      color: src.color ? src.color.clone() : new THREE.Color(0xffffff),
-      map: src.map || null,
-      vertexColors: src.vertexColors,
-      gradientMap: gradientMap || buildGradientMap(render2D.bands),
-      side: src.side !== undefined ? src.side : THREE.FrontSide,
-      shadowSide: THREE.DoubleSide,
-    });
-    toonMats.set(src, m);
-  } else if (src.color) {
-    m.color.copy(src.color);
-  }
-  return m;
-}
-
-// 描邊用反向外殼：把背面沿法線往外推一圈，先畫在物體後面
-const outlineMat = new THREE.ShaderMaterial({
-  uniforms: { uThickness: { value: 0.012 }, uColor: { value: new THREE.Color(0x141414) } },
-  vertexShader: /* glsl */`
-    uniform float uThickness;
-    void main() {
-      vec3 p = position + normalize(normal) * uThickness / length(modelMatrix[0].xyz); // 粗細以場景單位計
-      gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
-    }`,
-  fragmentShader: /* glsl */`
-    uniform vec3 uColor;
-    void main() { gl_FragColor = vec4(uColor, 1.0); }`,
-  side: THREE.BackSide,
-});
-
-function eachSceneMesh(fn) {
-  scene.traverse((o) => { if (o.isMesh && o.material && o !== floor) fn(o); });
-}
-
-function renderToon() {
-  studio.jitter(0, true);
-  invalidate(); // 探針的狀態被卡通模式改過，切回來要重算
-  renderer.setRenderTarget(null);
-  // 第一趟：卡通著色的正面（連同背景）
-  const swapped = [];
-  eachSceneMesh((o) => { swapped.push([o, o.material]); o.material = toonMaterial(o.material); });
-  renderer.render(scene, camera);
-  for (const [o, mat] of swapped) o.material = mat;
-
-  // 第二趟：外推的背面，被正面擋住的部分靠深度剔除，露出來的就是輪廓。
-  // 背景要先拿掉，否則會被覆寫材質重畫一次
-  outlineMat.uniforms.uThickness.value = render2D.outline;
-  outlineMat.uniforms.uColor.value.set(render2D.outlineColor);
-  const bg = scene.background;
-  scene.background = null;
-  scene.overrideMaterial = outlineMat;
-  renderer.autoClear = false;
-  renderer.render(scene, camera);
-  renderer.autoClear = true;
-  scene.overrideMaterial = null;
-  scene.background = bg;
-}
-
-// 不含燈光圖示的成品畫面，累積到最乾淨為止
-function drawClean() {
-  if (render2D.mode === 'toon') return renderToon();
-  studio.settle();
-  studio.present();
-}
-
 // 燈光圖示、拖曳箭頭都畫在成品上層；各自的 visible 決定要不要出現
 function renderOverlay() {
   renderer.autoClear = false;
@@ -1530,13 +1086,8 @@ function animate() {
   if (scanBusy) return; // 掃描計算中：把 GPU 讓出來，畫面停在最後一格
 
   const on = `燈：${lights.filter((l) => l.enabled).length} 盞`;
-  if (render2D.mode === 'toon') {
-    renderToon();
-    statusEl.textContent = `卡通著色　|　${render2D.bands} 階　|　${on}`;
-  } else {
-    studio.render();
-    statusEl.textContent = `${studio.splat ? 'Splat　|　' : ''}柔化陰影 ${Math.round((studio.samples / SAMPLES) * 100)}%　|　${on}`;
-  }
+  studio.render();
+  statusEl.textContent = `${studio.splat ? 'Splat　|　' : ''}柔化陰影 ${Math.round((studio.samples / SAMPLES) * 100)}%　|　${on}`;
   renderOverlay();
 }
 
@@ -1555,10 +1106,8 @@ animate();
 // 除錯用
 window.__studio = {
   THREE, studio, scene, camera, renderer, lights, helperMap, tc, overlayScene,
-  renderAOV, fx, applyFx, canvasWithFx, aovToCanvas, drawClean,
-  render2D, renderToon, buildGradientMap,
+  fx, applyFx,
   loadFiles, productGroup,
   runScan, getScan: () => ({ data: scanData, root: scanRoot, splat: scanSplat }), getMatList: () => matList, selectMaterial, getSelectedMat: () => selectedMat,
-  linearToU16, encodeLinearDNG,
   getSelected: () => selected,
 };

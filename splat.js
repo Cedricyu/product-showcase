@@ -524,24 +524,6 @@ export class SplatView {
     r.autoClear = ac;
   }
 
-  // 疊到線性浮點影像上（DNG 用）
-  overLinear(r, camera, dst, w, h) {
-    const rt = new THREE.WebGLRenderTarget(w, h), px = new Uint8Array(w * h * 4), old = r.getClearColor(new THREE.Color()), oa = r.getClearAlpha(), ex = r.toneMappingExposure;
-    r.setRenderTarget(rt); r.setClearColor(0, 0); r.clear();
-    r.toneMappingExposure = 1; // 曝光由 DNG 編碼時再乘
-    this.render(r, camera, w, h);
-    r.toneMappingExposure = ex;
-    r.readRenderTargetPixels(rt, 0, 0, w, h, px);
-    r.setRenderTarget(null); r.setClearColor(old, oa); rt.dispose();
-    const c = new THREE.Color();
-    for (let i = 0; i < px.length; i += 4) {
-      const a = px[i + 3] / 255;
-      if (!a) continue;
-      c.setRGB(Math.min(1, px[i] / 255 / a), Math.min(1, px[i + 1] / 255 / a), Math.min(1, px[i + 2] / 255 / a), THREE.SRGBColorSpace);
-      dst[i] = dst[i] * (1 - a) + c.r * a; dst[i + 1] = dst[i + 1] * (1 - a) + c.g * a; dst[i + 2] = dst[i + 2] * (1 - a) + c.b * a;
-    }
-  }
-
   dispose() {
     const c = this.caster;
     if (this.lit) for (const o of [this.lit.geometry, this.lit.material, this.light]) o.dispose();

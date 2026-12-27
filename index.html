@@ -117,7 +117,7 @@
     <div id="status">初始化中…</div>
     <div id="dropzone">放開以載入 splat 或影片</div>
     <div id="loading">載入中…</div>
-    <!-- 濾鏡疊層：色溫（soft-light 混色）與暗角。不攔截滑鼠，PNG 輸出時以同一組公式重畫 -->
+    <!-- 濾鏡疊層：色溫（soft-light 混色）與暗角。不攔截滑鼠 -->
     <div id="fxTint" class="fxlayer"></div>
     <div id="fxVignette" class="fxlayer"></div>
   </div>
@@ -231,7 +231,7 @@
         </div>
         <div id="lightList"></div>
         <div id="lightParams"></div>
-        <div class="hint">點畫面中的燈光圖示可選取，拖曳箭頭直接移動位置（圖示不會出現在輸出的照片裡）。</div>
+        <div class="hint">點畫面中的燈光圖示可選取，拖曳箭頭直接移動位置。</div>
       </div>
     </details>
 
@@ -272,42 +272,7 @@
         <div class="row"><label>黑白</label><input type="range" id="fxGrayscale" min="0" max="1" step="0.01" value="0"><span class="val" id="fxGrayscaleV">0.00</span></div>
         <div class="row"><label>懷舊</label><input type="range" id="fxSepia" min="0" max="1" step="0.01" value="0"><span class="val" id="fxSepiaV">0.00</span></div>
         <div class="row"><label>暗角</label><input type="range" id="fxVignetteAmt" min="0" max="1" step="0.01" value="0"><span class="val" id="fxVignetteAmtV">0.00</span></div>
-        <div class="hint">濾鏡是疊在成品上的後製，不影響渲染本身。
-<strong>PNG 會套用濾鏡</strong>；DNG（線性 RAW）與 AI 條件圖維持原始資料、不套用。</div>
-      </div>
-    </details>
-
-    <details open>
-      <summary>渲染設定</summary>
-      <div class="body">
-        <div class="row"><label>曝光</label><input type="range" id="exposure" min="0.1" max="3" step="0.05" value="1"><span class="val" id="exposureV">1.00</span></div>
-        <div class="row"><label>渲染模式</label><select id="renderMode">
-          <option value="studio">攝影棚（柔邊陰影）</option>
-          <option value="toon">卡通著色</option>
-        </select></div>
-        <div class="row" id="rowToonBands"><label>色階數</label><input type="range" id="toonBands" min="2" max="8" step="1" value="4"><span class="val" id="toonBandsV">4</span></div>
-        <div class="row" id="rowToonOutline"><label>輪廓粗細</label><input type="range" id="toonOutline" min="0" max="0.05" step="0.002" value="0.012"><span class="val" id="toonOutlineV">0.012</span></div>
-        <div class="row" id="rowToonColor"><label>輪廓顏色</label><input type="color" id="toonColor" value="#141414"></div>
-        <div class="hint">即時渲染：移動時立刻反應，停下來約一秒內陰影會變柔、接觸面會變暗。
-不計算物體之間的反射與玻璃的焦散。</div>
-        <div class="btnrow">
-          <button id="btnView">重置視角</button>
-          <button id="btnSave" class="primary">儲存 PNG</button>
-        </div>
-        <div class="btnrow">
-          <button id="btnSaveRaw">儲存 DNG（線性 RAW）</button>
-        </div>
-        <div class="row" style="margin-top:10px;"><label style="width:auto;color:var(--text);">AI 生成條件圖</label></div>
-        <div class="btnrow">
-          <button id="btnDepth">深度圖</button>
-          <button id="btnNormal">法線圖</button>
-          <button id="btnMask">遮罩</button>
-        </div>
-        <div id="aovMsg" class="hint"></div>
-        <div class="hint">給 image gen model 鎖住目前這個角度用的條件圖，與 PNG 成品像素對齊。
-depth 與 normal 是 ControlNet 的標準輸入，遮罩用來去背或局部重繪。</div>
-        <div class="hint">DNG 存的是色調映射前的浮點資料，亮部多保留 3 級寬容度，
-可在 Lightroom / Camera Raw 重新決定曝光與白平衡。</div>
+        <div class="hint">濾鏡是疊在成品上的後製，不影響渲染本身。</div>
       </div>
     </details>
   </div>

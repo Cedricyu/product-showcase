@@ -7,7 +7,6 @@
 //   反鋸齒      每格把畫面偏移不到一個像素
 // 移動中每次都重畫開頭同樣的 burst 格取平均，靜止後從那裡接著累積到 SAMPLES 格就停止繪製。
 // 兩種情況用的是同一串取樣，所以拖曳與放開時影子不會變樣，只會越來越細緻。
-// 平均結果是線性浮點，DNG 直接讀它。
 import * as THREE from 'three';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 
@@ -172,32 +171,30 @@ export class StudioRenderer {
     this.invalidate();
   }
 
-  // 第 n 格的燈面位置與環境光方向。卡通模式只畫一格，用燈面中心
-  jitter(n, toon) {
+  // 第 n 格的燈面位置與環境光方向
+  jitter(n) {
     const v = new THREE.Vector3();
     const power = ({ def }) => (def.intensity * def.width * def.height) / Math.max(0.1, def.obj.position.distanceToSquared(this.center));
     const key = Math.max(...(this.pairs || []).map(power), 1e-6);
     (this.pairs || []).forEach((pair, i) => {
       const { def, probe } = pair;
-      probe.shadow.intensity = toon ? 1 : 1 + this.density * (power(pair) / key); // 主燈的影子最濃，補光按比例
+      probe.shadow.intensity = 1 + this.density * (power(pair) / key); // 主燈的影子最濃，補光按比例
       // softness 1 = 整個燈面都取樣，影子和真實攝影棚一樣柔；大燈靠近小商品時會柔到看不見，所以預設只取中間一塊
-      const k = toon ? 0 : this.softness, a = k * (((halton(n + 1, 2) + i * 0.37) % 1) - 0.5), b = k * (((halton(n + 1, 3) + i * 0.61) % 1) - 0.5);
+      const k = this.softness, a = k * (((halton(n + 1, 2) + i * 0.37) % 1) - 0.5), b = k * (((halton(n + 1, 3) + i * 0.61) % 1) - 0.5);
       probe.position.copy(v.set(a * def.width, b * def.height, 0).applyQuaternion(def.obj.quaternion).add(def.obj.position));
       probe.target.position.copy(this.center);
-      probe.shadow.radius = toon ? 4 : 1.5;
+      probe.shadow.radius = 1.5;
       this.fitShadow(probe);
-      // 卡通材質不吃面光源，改由探針本身打光（輝度 × 面積，色階沒有漸層所以壓低一些）
-      probe.color.copy(def.obj.color).multiplyScalar(toon ? 0.55 * def.intensity * def.width * def.height : 0);
     });
     for (const l of this.lights || []) if (l.type !== 'softbox' && l.obj.castShadow) this.fitShadow(l.obj);
     this.sky.target.position.copy(this.center);
     skyDirection(n, this.sky.position).multiplyScalar(6).add(this.center);
-    this.sky.shadow.intensity = toon ? 0 : 1;
+    this.sky.shadow.intensity = 1;
     // 透明材質：只在一部分的格子投影，平均起來就是半透明的影子
     this.scene.traverse((o) => {
       if (!o.isMesh || o.userData.noShadow) return;
       const m = Array.isArray(o.material) ? o.material[0] : o.material;
-      o.castShadow = (m.transparent ? m.opacity : 1) * (1 - 0.7 * (m.transmission || 0)) > (toon ? 0.5 : ((n + 0.5) * 0.618034) % 1);
+      o.castShadow = (m.transparent ? m.opacity : 1) * (1 - 0.7 * (m.transmission || 0)) > ((n + 0.5) * 0.618034) % 1;
       o.receiveShadow = true;
       for (const q of [o.material].flat()) q.shadowSide = THREE.DoubleSide; // 預設只畫背面，圓底的東西接觸點會漏光
     });
@@ -215,7 +212,7 @@ export class StudioRenderer {
     const { renderer: r, camera, live, sum, samples: n } = this;
     this.resize();
     if (n >= SAMPLES) return;
-    this.jitter(n, false);
+    this.jitter(n);
     const { splat } = this;
     if (splat) { // splat 自己投影，替身網格就不投了
       splat.anchor.updateWorldMatrix(true, false);
@@ -242,8 +239,6 @@ export class StudioRenderer {
     this.samples++;
   }
 
-  settle() { do this.accumulate(); while (this.samples < SAMPLES); }
-
   present() {
     const r = this.renderer;
     this.output.material.uniforms.map.value = this.sum.texture;
@@ -264,19 +259,5 @@ export class StudioRenderer {
     this.moved = moving;
     do this.accumulate(); while (moving && this.samples < BURSTS[this.burst]);
     this.present();
-  }
-
-  // 平均結果（線性、色調映射前）。splat 是已顯影的顏色，反轉回線性疊上去
-  readLinear() {
-    this.settle();
-    const w = this.sum.width, h = this.sum.height, src = new Float32Array(w * h * 4);
-    if (this.sum.texture.type === THREE.FloatType) this.renderer.readRenderTargetPixels(this.sum, 0, 0, w, h, src);
-    else {
-      const half = new Uint16Array(w * h * 4);
-      this.renderer.readRenderTargetPixels(this.sum, 0, 0, w, h, half);
-      for (let i = 0; i < src.length; i++) src[i] = THREE.DataUtils.fromHalfFloat(half[i]);
-    }
-    if (this.splat) this.splat.overLinear(this.renderer, this.camera, src, w, h);
-    return { w, h, src };
   }
 }
