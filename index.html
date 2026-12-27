@@ -88,6 +88,26 @@
   #scanSheet { width: 100%; display: none; border-radius: 6px; margin: 6px 0; }
   button:disabled { opacity: .45; cursor: default; }
   .row input[type=checkbox] { accent-color: var(--accent); }
+
+  /* 觸控裝置（手機、平板）：錄影按鈕只在這裡出現；字不到 16px 的選單在 iPhone 上一點就會放大整頁 */
+  #btnRecord { display: none; }
+  @media (pointer: coarse) {
+    #btnRecord { display: block; }
+    button { min-height: 40px; font-size: 14px; }
+    .presets button { min-height: 36px; }
+    details summary { padding: 12px 10px; }
+    .row { min-height: 34px; }
+    .row select { font-size: 16px; padding: 6px 4px; }
+    .hint, #panel .sub { font-size: 12px; }
+  }
+  /* 直拿的手機：畫面在上、面板在下 */
+  @media (max-width: 760px) and (orientation: portrait) {
+    #app { flex-direction: column; height: 100dvh; }
+    #viewport { flex: 0 0 45%; }
+    #panel { width: 100%; flex: 1; min-height: 0; border-left: none; border-top: 1px solid var(--border);
+      padding-bottom: calc(24px + env(safe-area-inset-bottom)); overscroll-behavior: contain; }
+    #drophint { display: none; }
+  }
 </style>
 </head>
 <body>
@@ -130,10 +150,12 @@
       <summary>影片 3D 掃描</summary>
       <div class="body">
         <div class="btnrow">
+          <button id="btnRecord" class="primary">直接錄影</button>
           <button id="btnScan" class="primary">選擇影片並掃描</button>
           <button id="btnScanCancel" class="danger" style="display:none">取消</button>
         </div>
         <input type="file" id="scanInput" accept="video/*">
+        <input type="file" id="recordInput" accept="video/*" capture="environment">
         <progress id="scanBar" max="1" value="0"></progress>
         <div id="scanMsg" class="hint" style="white-space:pre-wrap;"></div>
         <canvas id="scanSheet" title="去背預覽"></canvas>

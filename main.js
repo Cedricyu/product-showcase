@@ -579,7 +579,9 @@ const scanOptions = () => ({
 async function withScanBusy(fn) {
   if (scanBusy) return;
   scanBusy = true; scanCancelled = false;
-  scanEl('btnScan').disabled = true;
+  scanEl('btnScan').disabled = scanEl('btnRecord').disabled = true;
+  // 螢幕一關，手機就會停掉運算。不支援或被拒絕就算了
+  const awake = await navigator.wakeLock?.request('screen').catch(() => null);
   scanEl('btnScanCancel').style.display = '';
   scanEl('scanBar').style.display = 'block';
   try { await fn(); } catch (err) {
@@ -587,7 +589,8 @@ async function withScanBusy(fn) {
     setScanMsg(scanCancelled ? '已取消掃描' : '⚠ ' + (err.message || err), !scanCancelled);
   } finally {
     scanBusy = false;
-    scanEl('btnScan').disabled = false;
+    awake?.release();
+    scanEl('btnScan').disabled = scanEl('btnRecord').disabled = false;
     scanEl('btnScanCancel').style.display = 'none';
     scanEl('scanBar').style.display = 'none';
   }
@@ -685,12 +688,22 @@ function runScan(file) {
   });
 }
 
-scanEl('btnScan').addEventListener('click', () => scanEl('scanInput').click());
-scanEl('scanInput').addEventListener('change', (e) => {
-  const f = e.target.files[0];
-  e.target.value = '';
-  if (f) runScan(f);
-});
+// 錄影交給手機的相機 App（capture 屬性），錄完按「使用影片」就開始掃描
+for (const [btn, input] of [['btnScan', 'scanInput'], ['btnRecord', 'recordInput']]) {
+  scanEl(btn).addEventListener('click', () => scanEl(input).click());
+  scanEl(input).addEventListener('change', (e) => {
+    const f = e.target.files[0];
+    e.target.value = '';
+    if (f) runScan(f);
+  });
+}
+// 手機記憶體小、網路慢：預設用 5 MB 的去背模型與最短的訓練，其他區塊先收起來
+if (matchMedia('(pointer: coarse)').matches) {
+  scanEl('scanMethod').value = 'fast';
+  scanEl('scanIters').value = '3000';
+  scanEl('fileInput').removeAttribute('accept'); // iPhone 認不得 .ply，會把檔案變成不能選
+  for (const d of document.querySelectorAll('#panel details')) d.open = d.id === 'scanSection' || !!d.querySelector('#splatUp');
+}
 scanEl('btnScanCancel').addEventListener('click', () => { scanCancelled = true; });
 for (const [id, fmt] of [['scanCount', (v) => (+v ? v : '自動')], ['scanCut', (v) => `${Math.round(v * 100)}%`]]) {
   scanEl(id).addEventListener('input', (e) => { scanEl(id + 'V').textContent = fmt(e.target.value); });
