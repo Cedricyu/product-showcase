@@ -1,4 +1,4 @@
-// 虛擬攝影棚靜態伺服器：node serve.js
+// 商品模型展示台靜態伺服器：node serve.js
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -31,5 +31,5 @@ http.createServer((req, res) => {
     res.end(data);
   });
 }).listen(PORT, () => {
-  console.log(`虛擬攝影棚：http://localhost:${PORT}`);
+  console.log(`商品模型展示台：http://localhost:${PORT}`);
 });

@@ -283,6 +283,7 @@ export async function measurePace(ims) {
 let segmenter = null; // 用完就釋放，顯示卡記憶體留給 splat 訓練
 // 模型存進瀏覽器的快取，下次不用再下載（file:// 開啟時沒有快取可用，就每次下載）
 async function fetchModel({ url, mb }, progress) {
+  // 快取沿用專案舊名，改了會讓使用者重新下載模型
   const cache = await globalThis.caches?.open('virtual-studio-models').catch(() => null);
   const hit = await cache?.match(url);
   if (hit) return new Uint8Array(await hit.arrayBuffer());

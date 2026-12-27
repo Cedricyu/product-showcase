@@ -1117,7 +1117,7 @@ const stamp = () => {
 document.getElementById('btnSave').addEventListener('click', () => {
   drawClean(); // 重繪一次乾淨畫面，照片裡不含燈光圖示
   // 濾鏡在預覽時是 CSS，不在畫布像素裡，所以輸出時要再套一次
-  canvasWithFx(renderer.domElement).toBlob((b) => downloadBlob(b, `studio-${stamp()}.png`), 'image/png');
+  canvasWithFx(renderer.domElement).toBlob((b) => downloadBlob(b, `showcase-${stamp()}.png`), 'image/png');
 });
 
 // 白點之上保留 3 級亮部空間：線性 1.0 → 8192，到 65535 前還有 3 EV 沒被裁掉
@@ -1168,7 +1168,7 @@ function encodeLinearDNG(w, h, u16) {
     e(258, TT.SHORT, [16, 16, 16]),       // BitsPerSample
     e(259, TT.SHORT, [1]),                // Compression：無壓縮
     e(262, TT.SHORT, [34892]),            // PhotometricInterpretation：LinearRaw
-    e(271, TT.ASCII, ascii('Virtual Studio')),
+    e(271, TT.ASCII, ascii('Product Showcase')),
     e(272, TT.ASCII, ascii('Studio Renderer')),
     e(273, TT.LONG, [0]),                 // StripOffsets：排版後填入
     e(274, TT.SHORT, [1]),                // Orientation
@@ -1176,11 +1176,11 @@ function encodeLinearDNG(w, h, u16) {
     e(278, TT.LONG, [h]),                 // RowsPerStrip
     e(279, TT.LONG, [imageBytes]),        // StripByteCounts
     e(284, TT.SHORT, [1]),                // PlanarConfiguration：交錯
-    e(305, TT.ASCII, ascii('Virtual Studio')),
+    e(305, TT.ASCII, ascii('Product Showcase')),
     e(306, TT.ASCII, ascii(dateStr)),
     e(50706, TT.BYTE, [1, 4, 0, 0]),      // DNGVersion
     e(50707, TT.BYTE, [1, 1, 0, 0]),      // DNGBackwardVersion
-    e(50708, TT.ASCII, ascii('Virtual Studio Linear')),
+    e(50708, TT.ASCII, ascii('Product Showcase Linear')),
     e(50717, TT.LONG, [65535, 65535, 65535]), // WhiteLevel
     e(50721, TT.SRATIONAL, CM),           // ColorMatrix1
     e(50728, TT.RATIONAL, [1, 1, 1, 1, 1, 1]), // AsShotNeutral：資料已白平衡
@@ -1254,7 +1254,7 @@ document.getElementById('btnSaveRaw').addEventListener('click', (ev) => {
     try {
       const { w, h, src } = studio.readLinear();
       const u16 = linearToU16(w, h, src, renderer.toneMappingExposure);
-      downloadBlob(encodeLinearDNG(w, h, u16), `studio-${stamp()}.dng`);
+      downloadBlob(encodeLinearDNG(w, h, u16), `showcase-${stamp()}.dng`);
     } catch (err) {
       console.error(err);
       alert('DNG 輸出失敗：' + (err.message || err));
@@ -1380,7 +1380,7 @@ function exportAOV(kind) {
   const msg = document.getElementById('aovMsg');
   try {
     const { canvas, range, w, h } = aovToCanvas(kind);
-    canvas.toBlob((b) => downloadBlob(b, `studio-${stamp()}-${kind}.png`), 'image/png');
+    canvas.toBlob((b) => downloadBlob(b, `showcase-${stamp()}-${kind}.png`), 'image/png');
     let text = `已匯出${AOV_LABEL[kind]}（${w}×${h}）`;
     if (range) text += `　深度範圍 ${range[0].toFixed(2)}–${range[1].toFixed(2)}（近=白）`;
     msg.textContent = text;

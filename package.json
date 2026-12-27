@@ -1,7 +1,7 @@
 {
-  "name": "virtual-studio",
+  "name": "product-showcase",
   "version": "1.0.0",
-  "description": "虛擬攝影棚 — 即時打光模擬與影片 3D 掃描",
+  "description": "商品模型展示台 — 即時打光模擬與影片 3D 掃描",
   "private": true,
   "scripts": {
     "start": "node serve.js",
