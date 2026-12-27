@@ -1,18 +1,10 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
-import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
-import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
-import {
-  WebGLPathTracer,
-  ShapedAreaLight,
-  PhysicalSpotLight,
-  GradientEquirectTexture,
-  PhysicalCamera,
-} from 'three-gpu-pathtracer';
+import { scanVideo, buildMesh, drawMaskSheet, viewsOf, setMask, vote, surfaceOf } from './scan.js';
+import { StudioRenderer, gradientEnvironment, SAMPLES } from './studio.js';
+import { trainSplat, SplatView, canTrain, cutSubject, cutBelow, baseHeight, modelBox, silhouette, SplatDepth, readSplat, orient, densityVolume, toPly } from './splat.js';
 
 RectAreaLightUniformsLib.init();
 
@@ -28,157 +20,72 @@ viewport.appendChild(renderer.domElement);
 const scene = new THREE.Scene();
 
 // 柔和的漸層環境（攝影棚天光）
-const envTex = new GradientEquirectTexture();
-envTex.topColor.set(0xbfc8d6);
-envTex.bottomColor.set(0x30343c);
-envTex.update();
+const envTex = gradientEnvironment(0xbfc8d6, 0x30343c);
 scene.environment = envTex;
-scene.background = envTex;
-scene.environmentIntensity = 0.35;
-scene.backgroundIntensity = 0.35;
+scene.environmentIntensity = 0.7;
 
-// PhysicalCamera 繼承 PerspectiveCamera，多了真實鏡頭的光圈與對焦。
-// fStop = Infinity 時 bokehSize 為 0，函式庫會關掉 FEATURE_DOF，等同針孔相機。
-const camera = new PhysicalCamera(40, 1, 0.05, 100);
+// 固定的針孔相機：35mm 焦距（約 40° 視角）、無景深。
+const FOCAL_LENGTH = 35;
+const camera = new THREE.PerspectiveCamera(40, 1, 0.05, 100);
 camera.position.set(1.8, 1.25, 3.2);
-camera.fStop = Infinity;
-camera.apertureBlades = 0;
-camera.apertureRotation = 0;
-camera.anamorphicRatio = 1;
-camera.focusDistance = 3.5;
 
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.target.set(0, 0.45, 0);
-controls.maxPolarAngle = Math.PI * 0.55;
+controls.maxPolarAngle = Math.PI * 0.5;
 controls.minDistance = 0.6;
 controls.maxDistance = 12;
 controls.update();
 
-// ---------- 鏡頭 ----------
-// 場景以「公尺」為單位：函式庫把 bokehSize（公釐）乘上 1e-3 換算成場景單位，
-// 所以焦距與光圈用的就是現實中的數字。
-const lens = {
-  dof: false,        // 關 = 針孔（無景深，也不會編譯景深程式碼）
-  focalLength: 35,   // mm（約等於原本的 40° 視角，換這個數字不會改變既有構圖）
-  fStop: 2.8,
-  focusDistance: 3.5,
-  autoFocus: true,   // 對焦距離跟著 OrbitControls 的目標點走
-  blades: 0,         // 0 = 圓形光圈；5~9 = 多邊形散景
-  bladeRotation: 0,  // 度
-  anamorphic: 1,
-  // 徑向畸變：正 = 桶狀（廣角鏡典型）、負 = 枕狀（望遠鏡典型）
-  // 範圍受限於 ±1/6：k1 更負時 r(1+k1r²) 會在 r > 1/√(3|k1|) 之後開始遞減，
-  // 角落的光線會往回摺，畫面出現鏡像。NDC 角落半徑是 √2，所以安全上限是 1/6。
-  k1: 0,
-  k2: 0,
-};
+// ---------- 展示台 ----------
+// 台座頂面固定在 y = 0（商品落地的高度），往下長。地面是只接影子的透明圓盤，
+// 其餘直接透出背景色，所以沒有地平線，背景顏色也不受打光影響。
+const stage = new THREE.Group();
+scene.add(stage);
+const stand = { shape: 'round', size: 1.7, height: 0.3, bg: '#d9dade' };
+const standMat = new THREE.MeshStandardMaterial({ color: 0xf1f1f3, roughness: 0.55, metalness: 0 });
+standMat.defines.STAGE = ''; // 吃「影子濃度」，見 studio.js
+const standMesh = new THREE.Mesh(new THREE.BufferGeometry(), standMat);
+const floor = new THREE.Mesh(new THREE.CircleGeometry(8, 64).rotateX(-Math.PI / 2), new THREE.ShadowMaterial({ opacity: 0.3 }));
+floor.userData.noShadow = true; // 自己不投影，只接影子
+floor.receiveShadow = true;
+stage.add(standMesh, floor);
 
-// 鏡頭畸變：在光線產生階段扭曲 NDC，而不是事後扭曲畫面。
-// 這樣不會重新取樣、不會吃掉邊緣像素，景深散景也會跟著一起正確變形。
-// 用 Brown-Conrady 徑向模型：scale = 1 + k1·r² + k2·r⁴
-const LENS_NDC_MARKER = 'vec2 ndc = 2.0 * jitteredUv - vec2( 1.0 );';
-const LENS_PATCH = `
-			{
-				float r2 = dot( ndc, ndc );
-				// 下限保險：即使參數被設到範圍外，也不會讓縮放翻負而把畫面翻面
-				float scale = 1.0 + lensDistortion.x * r2 + lensDistortion.y * r2 * r2;
-				ndc *= max( scale, 0.05 );
-			}
-`;
-
-function patchLensDistortion(mat) {
-  if (!mat || mat.userData.__lensPatched) return mat && mat.userData.__lensPatched;
-  if (!mat.fragmentShader.includes(LENS_NDC_MARKER)) {
-    console.warn('鏡頭畸變：找不到著色器注入點，可能是函式庫版本改了');
-    mat.userData.__lensPatched = 'failed';
-    return false;
+function standGeometry({ shape, size, height }) {
+  const r = size / 2, b = Math.min(0.025, height / 3); // b：邊緣倒角，才會有一圈高光
+  if (shape === 'square') {
+    const s = new THREE.Shape(), q = r - b, c = 0.06; // 圓角方形
+    s.moveTo(-q + c, -q);
+    s.lineTo(q - c, -q); s.absarc(q - c, -q + c, c, -Math.PI / 2, 0);
+    s.lineTo(q, q - c); s.absarc(q - c, q - c, c, 0, Math.PI / 2);
+    s.lineTo(-q + c, q); s.absarc(-q + c, q - c, c, Math.PI / 2, Math.PI);
+    s.lineTo(-q, -q + c); s.absarc(-q + c, -q + c, c, Math.PI, Math.PI * 1.5);
+    return new THREE.ExtrudeGeometry(s, { depth: height - 2 * b, bevelSize: b, bevelThickness: b, bevelSegments: 5, curveSegments: 10 })
+      .rotateX(-Math.PI / 2).translate(0, b - height, 0);
   }
-  mat.fragmentShader = 'uniform vec2 lensDistortion;\n' +
-    mat.fragmentShader.replace(LENS_NDC_MARKER, LENS_NDC_MARKER + LENS_PATCH);
-  mat.uniforms.lensDistortion = { value: new THREE.Vector2(0, 0) };
-  mat.needsUpdate = true;
-  mat.userData.__lensPatched = true;
-  return true;
+  const pts = [[0, -height], [r, -height], [r, -height], [r, -b]];
+  for (let i = 0; i <= 6; i++) { const a = (i / 6) * Math.PI / 2; pts.push([r - b + b * Math.cos(a), -b + b * Math.sin(a)]); }
+  pts.push([r - b, 0], [0, 0]);
+  return new THREE.LatheGeometry(pts.map((p) => new THREE.Vector2(...p)), 96);
 }
 
-// 全解析度與低解析度預覽兩個材質都要補
-function ensureLensPatch() {
-  const mats = [pathTracer._pathTracer, pathTracer._lowResPathTracer]
-    .map((t) => t && t.material).filter(Boolean);
-  for (const m of mats) {
-    patchLensDistortion(m);
-    if (m.uniforms.lensDistortion) m.uniforms.lensDistortion.value.set(lens.k1, lens.k2);
-  }
+function buildStand() {
+  standMesh.geometry.dispose();
+  standMesh.visible = stand.shape !== 'none';
+  if (standMesh.visible) standMesh.geometry = standGeometry(stand);
+  floor.position.y = standMesh.visible ? -stand.height : 0;
 }
 
-function applyLens() {
-  // 用 mm 反推 fov：三個參數（焦距、片幅、長寬比）決定視角
-  camera.setFocalLength(lens.focalLength);
-  camera.fStop = lens.dof ? lens.fStop : Infinity;
-  camera.apertureBlades = lens.blades;
-  camera.apertureRotation = THREE.MathUtils.degToRad(lens.bladeRotation);
-  camera.anamorphicRatio = lens.anamorphic;
-  camera.focusDistance = lens.focusDistance;
-  camera.updateProjectionMatrix();
-  ensureLensPatch();
-  pathTracer.updateCamera();
+function applyBackdrop() { // 上方略暗的同色漸層，比單一平色有空間感
+  if (scene.background) scene.background.dispose();
+  const c = new THREE.Color(stand.bg);
+  scene.background = gradientEnvironment(c.clone().multiplyScalar(0.72), c, 1);
 }
+buildStand();
+applyBackdrop();
 
-function syncAutoFocus() {
-  if (!lens.autoFocus) return false;
-  const d = camera.position.distanceTo(controls.target);
-  if (Math.abs(d - lens.focusDistance) < 1e-4) return false;
-  lens.focusDistance = d;
-  camera.focusDistance = d;
-  const el = document.getElementById('focusDist');
-  if (el) { el.value = d; document.getElementById('focusDistV').textContent = d.toFixed(2); }
-  return true;
-}
-
-// ---------- 攝影棚背景（無縫弧形背板 cyclorama） ----------
-function makeCycloramaGeometry(width, front, back, radius, height, seg) {
-  const pts = [];
-  pts.push([0, front]);
-  pts.push([0, -back + radius]);
-  for (let i = 1; i <= seg; i++) {
-    const a = (i / seg) * Math.PI / 2;
-    pts.push([radius - radius * Math.cos(a), (-back + radius) - radius * Math.sin(a)]);
-  }
-  pts.push([height, -back]);
-
-  const pos = [], uv = [], idx = [];
-  for (let p = 0; p < pts.length; p++) {
-    for (let c = 0; c < 2; c++) {
-      pos.push(c === 0 ? -width / 2 : width / 2, pts[p][0], pts[p][1]);
-      uv.push(c, p / (pts.length - 1));
-    }
-  }
-  for (let p = 0; p < pts.length - 1; p++) {
-    const a = p * 2, b = (p + 1) * 2;
-    idx.push(a, a + 1, b, a + 1, b + 1, b);
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-  g.setIndex(idx);
-  g.computeVertexNormals();
-  return g;
-}
-
-const cycMat = new THREE.MeshStandardMaterial({ color: 0xe3e3e6, roughness: 0.9, metalness: 0 });
-const cyclorama = new THREE.Mesh(makeCycloramaGeometry(12, 5, 2.6, 1.4, 4.5, 24), cycMat);
-scene.add(cyclorama);
-
-// ---------- 示範商品 ----------
+// ---------- 商品 ----------
 const productGroup = new THREE.Group();
 scene.add(productGroup);
-
-// file: 內建 GLB 模型（非同步載入）。要新增內建商品：把 .glb 放進 models/、
-// 這裡加一行，再到 index.html 的下拉選單補一個 <option>；build 時會自動內嵌。
-const DEMO_PRODUCTS = {
-  perfumeGlb: { name: '香水瓶（模型）', file: 'models/perfume-bottle.glb' },
-  bagGlb: { name: '手提包（模型）', file: 'models/handbag.glb' },
-};
 
 function disposeObject(root) {
   root.traverse((o) => {
@@ -203,8 +110,10 @@ function setProduct(object3d) {
   document.getElementById('prodRot').value = 0;
   document.getElementById('prodScaleV').textContent = '1.00';
   document.getElementById('prodRotV').textContent = '0°';
-  upgradeMaterials(object3d); // 必須在 rebuildScene 之前：換掉材質物件要重新收集
-  rebuildScene();
+  studio.splat = null;
+  upgradeMaterials(object3d);
+  invalidate();
+  showLoading(false);
   refreshMaterialUI();
 }
 
@@ -223,57 +132,21 @@ function normalizeModel(root) {
   return root;
 }
 
-// ---------- Path Tracer ----------
-const pathTracer = new WebGLPathTracer(renderer);
-pathTracer.bounces = 5;
-pathTracer.renderScale = 1;
-pathTracer.filterGlossyFactor = 0.5;
-if (pathTracer.tiles) pathTracer.tiles.set(2, 2);
+// ---------- 渲染器（studio.js） ----------
+const studio = new StudioRenderer(renderer, scene, camera);
+const invalidate = () => studio.invalidate(); // 場景、燈光、材質、視角有變就呼叫
 
-// ---------- 互動預覽：與光柵化混用 ----------
-// 取樣數還沒到 minSamples 之前，畫面需要先顯示「過渡畫面」。
-// 函式庫提供兩條互斥的路：光柵化，或低解析度 path tracing。
-//   raster  光柵化：即時、無雜訊，但沒有全域光照與折射，玻璃金屬會長得不一樣
-//   lowres  低解析度追蹤：有雜訊但物理正確，所見即縮水版的成品
-//   none    不要過渡畫面，直接等 path tracing
-// 收斂後兩者都不再參與，成品完全是 path tracing 的結果。
-const preview = { mode: 'raster', lowResScale: 0.3, fade: 500 };
-
-function applyPreviewMode() {
-  const m = preview.mode;
-  // 函式庫的判斷式是 (!dynamicLowRes && rasterizeScene)，兩者必須互斥設定
-  pathTracer.dynamicLowRes = m === 'lowres';
-  pathTracer.rasterizeScene = m === 'raster';
-  pathTracer.lowResScale = preview.lowResScale;
-  pathTracer.fadeDuration = preview.fade;
-}
-applyPreviewMode();
-
-let paused = false;
+let scanBusy = false; // 3D 掃描計算中：讓出 GPU 與主執行緒
 
 // 渲染模式狀態。必須宣告在這裡——UI 區塊在檔案中段就會呼叫
 // syncRenderModeRows()，若宣告留在後面的渲染區塊會落入 TDZ 而拋錯。
-const render2D = { mode: 'pt', bands: 4, outline: 0.012, outlineColor: '#141414' };
-
-function rebuildScene() {
-  showLoading(true);
-  // 讓瀏覽器先畫出 loading 再做（setScene 會阻塞主執行緒一小段時間）
-  requestAnimationFrame(() => {
-    pathTracer.setScene(scene, camera);
-    ensureLensPatch(); // setScene 之後材質可能被重建，畸變的修補要補回去
-    showLoading(false);
-  });
-}
+const render2D = { mode: 'studio', bands: 4, outline: 0.012, outlineColor: '#141414' };
 
 function showLoading(v) {
   document.getElementById('loading').style.display = v ? 'flex' : 'none';
 }
 
-controls.addEventListener('change', () => {
-  syncAutoFocus(); // 轉動視角時對焦點跟著商品走，不然一轉就失焦
-  pathTracer.updateCamera();
- 
-});
+controls.addEventListener('change', invalidate);
 
 
 // ---------- 燈光系統 ----------
@@ -284,7 +157,7 @@ let selected = null;
 
 const TYPE_NAME = { softbox: '柔光箱', spot: '聚光燈', point: '點光源' };
 
-// ---------- 燈光位置圖示與拖曳（獨立覆蓋層，不參與 ray tracing、不會出現在輸出照片） ----------
+// ---------- 燈光位置圖示與拖曳（獨立覆蓋層，不會出現在輸出照片） ----------
 const overlayScene = new THREE.Scene();
 const helpersGroup = new THREE.Group();
 overlayScene.add(helpersGroup);
@@ -313,7 +186,7 @@ tc.addEventListener('objectChange', () => {
     Math.round(THREE.MathUtils.radToDeg(Math.asin(THREE.MathUtils.clamp(rel.y / len, -1, 1))) * 10) / 10, -5, 89);
   selected.azimuth = Math.round(THREE.MathUtils.radToDeg(Math.atan2(rel.x, rel.z)) * 10) / 10;
   applyLight(selected);
-  pathTracer.updateLights();
+  studio.syncLights(lights);
   renderParams();
 });
 
@@ -438,15 +311,14 @@ function createLight(type, preset = {}) {
   }, preset);
 
   if (type === 'softbox') {
-    def.obj = new ShapedAreaLight(0xffffff, def.intensity, def.width, def.height);
+    def.obj = new THREE.RectAreaLight(0xffffff, def.intensity, def.width, def.height);
   } else if (type === 'spot') {
-    const s = new PhysicalSpotLight(0xffffff);
+    const s = new THREE.SpotLight(0xffffff);
     s.intensity = def.intensity;
     s.angle = THREE.MathUtils.degToRad(def.angle);
     s.penumbra = def.penumbra;
     s.decay = 2;
     s.distance = 0;
-    s.radius = 0.06;
     scene.add(s.target);
     def.obj = s;
   } else {
@@ -457,7 +329,7 @@ function createLight(type, preset = {}) {
   applyLight(def);
   lights.push(def);
   selectLight(def);
-  pathTracer.updateLights();
+  studio.syncLights(lights);
   return def;
 }
 
@@ -497,7 +369,7 @@ function removeLight(def) {
   lights.splice(lights.indexOf(def), 1);
   if (selected === def) selected = lights[lights.length - 1] || null;
   refreshLightUI();
-  pathTracer.updateLights();
+  studio.syncLights(lights);
 }
 
 function selectLight(def) {
@@ -521,7 +393,7 @@ function refreshLightUI() {
     chk.addEventListener('change', () => {
       def.enabled = chk.checked;
       applyLight(def);
-      pathTracer.updateLights();
+      studio.syncLights(lights);
     });
     const name = document.createElement('span');
     name.className = 'name';
@@ -571,7 +443,7 @@ function renderParams() {
     paramsEl.innerHTML = '<div class="hint">還沒有燈——按上面的按鈕新增一盞。</div>';
     return;
   }
-  const upd = (fn) => (v) => { fn(v); applyLight(def); pathTracer.updateLights(); };
+  const upd = (fn) => (v) => { fn(v); applyLight(def); studio.syncLights(lights); };
 
   paramsEl.appendChild(sliderRow('水平角度', -180, 180, 1, def.azimuth, deg, upd(v => def.azimuth = v)));
   paramsEl.appendChild(sliderRow('仰角', -5, 89, 1, def.elevation, deg, upd(v => def.elevation = v)));
@@ -593,38 +465,12 @@ function renderParams() {
 document.getElementById('showHelpersChk').addEventListener('change', (e) => {
   showHelpers = e.target.checked;
   syncHelpers();
-  pathTracer.reset(); // 讓畫面立即重繪、移除殘留的圖示
 });
 document.getElementById('addSoftbox').addEventListener('click', () => createLight('softbox'));
 document.getElementById('addSpot').addEventListener('click', () => createLight('spot'));
 document.getElementById('addPoint').addEventListener('click', () => createLight('point'));
 
-// ---------- 商品 UI：模型載入 ----------
-// fileMap：跟模型一起拖進來的側檔（貼圖、.bin）→ blob URL
-// __EMBED_DECODERS：發佈版內嵌的 Draco / Basis 解碼器（由打包腳本注入）
-const fileMap = new Map();
-const baseName = (url) => decodeURIComponent(url).split(/[\\/]/).pop().toLowerCase();
-
-const manager = new THREE.LoadingManager();
-manager.setURLModifier((url) => {
-  const name = baseName(url);
-  if (fileMap.has(name)) return fileMap.get(name);
-  const embed = window.__EMBED_DECODERS;
-  if (embed && embed[name]) return embed[name];
-  return url;
-});
-
-const EMBEDDED = !!window.__EMBED_DECODERS;
-const loader = new GLTFLoader(manager);
-const draco = new DRACOLoader(manager);
-draco.setDecoderPath(EMBEDDED ? '' : 'https://www.gstatic.com/draco/versioned/decoders/1.5.6/');
-loader.setDRACOLoader(draco);
-const ktx2 = new KTX2Loader(manager);
-ktx2.setTranscoderPath(EMBEDDED ? '' : 'https://cdn.jsdelivr.net/npm/three@0.168.0/examples/jsm/libs/basis/');
-ktx2.detectSupport(renderer);
-loader.setKTX2Loader(ktx2);
-loader.setMeshoptDecoder(MeshoptDecoder);
-
+// ---------- 商品 UI：載入 splat 檔 ----------
 const loadMsgEl = document.getElementById('loadMsg');
 function setLoadMsg(text, isWarn) {
   loadMsgEl.textContent = text;
@@ -632,165 +478,236 @@ function setLoadMsg(text, isWarn) {
   loadMsgEl.style.color = isWarn ? '#e8a13c' : 'var(--dim)';
 }
 
-// 從 glTF JSON 取出宣告，先檢查缺哪些外部檔、有沒有不支援的材質格式
-function extractGltfJson(data, isGlb) {
-  try {
-    if (!isGlb) return JSON.parse(data);
-    const dv = new DataView(data);
-    if (dv.getUint32(0, true) !== 0x46546c67) return null; // 'glTF'
-    const len = dv.getUint32(12, true);
-    return JSON.parse(new TextDecoder().decode(new Uint8Array(data, 20, len)));
-  } catch { return null; }
-}
+let loadedSplat = null; // 檔案裡的原始資料，改朝上方向時重用
 
-function preflight(json) {
-  if (!json) return null;
-  const ext = json.extensionsUsed || [];
-  if (ext.includes('KHR_materials_pbrSpecularGlossiness')) {
-    return '此模型使用舊版 SpecGloss 材質（three.js 已不支援），顏色貼圖不會顯示。請在建模軟體改用 PBR Metallic-Roughness 重新匯出。';
-  }
-  const missing = [];
-  for (const item of [...(json.buffers || []), ...(json.images || [])]) {
-    if (item.uri && !item.uri.startsWith('data:') && !fileMap.has(baseName(item.uri))) {
-      missing.push(baseName(item.uri));
-    }
-  }
-  if (missing.length) {
-    return `模型引用外部檔案，貼圖才會跟著進來——請把這些檔案跟模型「一起」選取或拖入：${missing.join('、')}`;
-  }
-  return null;
-}
-
-function reportDiagnostics(gltf) {
-  let meshes = 0;
-  const mats = new Set(), texs = new Set();
-  gltf.scene.traverse((o) => {
-    if (!o.isMesh) return;
-    meshes++;
-    for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
-      mats.add(m);
-      for (const v of Object.values(m)) if (v && v.isTexture) texs.add(v);
-    }
-  });
-  setLoadMsg(`已載入：${meshes} 個網格、${mats.size} 個材質、${texs.size} 張貼圖`, false);
-}
-
-function loadModelFiles(fileList) {
-  const files = [...fileList];
-  const main = files.find((f) => /\.glb$/i.test(f.name)) || files.find((f) => /\.gltf$/i.test(f.name));
-  if (!main) { setLoadMsg('沒有找到 .glb / .gltf 檔。', true); return; }
-
-  for (const url of fileMap.values()) URL.revokeObjectURL(url);
-  fileMap.clear();
-  for (const f of files) {
-    if (f !== main) fileMap.set(f.name.toLowerCase(), URL.createObjectURL(f));
-  }
-
-  const isGlb = /\.glb$/i.test(main.name);
-  setLoadMsg('');
+function loadFiles(fileList) {
+  const files = [...fileList], video = files.find(isVideoFile), file = files.find((f) => /\.(ply|splat)$/i.test(f.name));
+  if (scanBusy) { setLoadMsg('⚠ 掃描進行中，請等它完成或先取消。', true); return; }
+  if (video) { runScan(video); return; }
+  if (!file) { setLoadMsg('⚠ 只支援 .ply／.splat（Gaussian splat）與影片檔。', true); return; }
   showLoading(true);
-  const reader = new FileReader();
-  reader.onload = () => {
-    const warn = preflight(extractGltfJson(reader.result, isGlb));
-    if (warn) { showLoading(false); setLoadMsg('⚠ ' + warn, true); return; }
-    loader.parse(reader.result, '', (gltf) => {
-      setProduct(normalizeModel(gltf.scene));
-      reportDiagnostics(gltf);
-      markCustomProduct(main.name);
-    }, (err) => {
-      showLoading(false);
-      setLoadMsg('⚠ 模型載入失敗：' + ((err && err.message) || err), true);
-      console.error(err);
-    });
-  };
-  if (isGlb) reader.readAsArrayBuffer(main); else reader.readAsText(main);
+  return file.arrayBuffer().then((buf) => {
+    const model = readSplat(file.name, buf);
+    return placeSplat(model, model.up || '-y');
+  }).catch((err) => {
+    console.error(err);
+    setLoadMsg('⚠ 載入失敗：' + (err.message || err), true);
+  }).finally(() => showLoading(false));
 }
+
+// 建好替身表面後才換掉畫面上的東西，失敗時原本的還在
+async function placeSplat(raw, up, cut = 0) {
+  await new Promise((r) => setTimeout(r, 30)); // 先讓「載入中」顯示出來
+  let model = orient(raw, up);
+  if (cut > 0) { const { min, max } = modelBox(model); model = cutBelow(model, min[1] + cut * (max[1] - min[1])); }
+  const root = normalizeModel(surfaceOf(densityVolume(model, 128)));
+  loadedSplat = raw;
+  document.getElementById('splatUp').value = up;
+  document.getElementById('splatUp').disabled = false;
+  scanEl('scanCut').value = cut;
+  scanEl('scanCutV').textContent = `${Math.round(cut * 100)}%`;
+  dropSplat();
+  scanData = null; // 影片掃描的裁切、重新訓練不適用
+  setScanMsg('');
+  scanEl('scanSheet').style.display = 'none';
+  scanSplat = { model, cut: model, n: model.n, view: new SplatView(model) };
+  scanRoot = root;
+  setProduct(scanRoot);
+  showSplat();
+  scanEl('btnSplat').disabled = true;
+  setLoadMsg(`已載入：${model.n.toLocaleString()} 顆 splat`, false);
+}
+function replaceSplat() {
+  if (!loadedSplat || scanBusy) return;
+  showLoading(true);
+  placeSplat(loadedSplat, document.getElementById('splatUp').value, +scanEl('scanCut').value).catch((err) => setLoadMsg('⚠ ' + err.message, true)).finally(() => showLoading(false));
+}
+document.getElementById('splatUp').addEventListener('change', replaceSplat);
 
 document.getElementById('btnLoad').addEventListener('click', () => document.getElementById('fileInput').click());
 document.getElementById('fileInput').addEventListener('change', (e) => {
-  if (e.target.files.length) loadModelFiles(e.target.files);
+  if (e.target.files.length) loadFiles(e.target.files);
   e.target.value = '';
 });
-// 拖入自己的模型時，在選單頂端插一個暫時項目標示目前顯示的是它。
-// 沒有這個的話，選單只剩一個選項、值不會變，就再也選不回內建模型。
-const demoSelect = document.getElementById('demoProduct');
-function markCustomProduct(fileName) {
-  let opt = demoSelect.querySelector('option[value="__custom"]');
-  if (!opt) {
-    opt = document.createElement('option');
-    opt.value = '__custom';
-    demoSelect.insertBefore(opt, demoSelect.firstChild);
-  }
-  opt.textContent = `（拖入）${fileName}`;
-  demoSelect.value = '__custom';
-}
-function clearCustomProduct() {
-  const opt = demoSelect.querySelector('option[value="__custom"]');
-  if (opt) opt.remove();
-}
-
-// 內建商品：GLB 模型走載入器
-// （模型檔在開發模式從 models/ 取得；打包後由 build.js 內嵌成 blob URL）
-function loadDemoProduct(key) {
-  const def = DEMO_PRODUCTS[key];
-  if (!def) return Promise.reject(new Error('unknown product: ' + key));
-  setLoadMsg('');
-  clearCustomProduct();
-  if (def.build) {
-    setProduct(def.build());
-    return Promise.resolve();
-  }
-  const url = (window.__EMBED_MODELS && window.__EMBED_MODELS[def.file]) || def.file;
-  showLoading(true);
-  return new Promise((resolve, reject) => {
-    loader.load(url, (gltf) => {
-      setProduct(normalizeModel(gltf.scene));
-      reportDiagnostics(gltf);
-      resolve();
-    }, undefined, (err) => {
-      showLoading(false);
-      setLoadMsg('⚠ 內建模型載入失敗：' + ((err && err.message) || err), true);
-      reject(err);
-    });
-  });
-}
-
-document.getElementById('demoProduct').addEventListener('change', (e) => {
-  loadDemoProduct(e.target.value).catch(() => {});
-});
-
 const dropzone = document.getElementById('dropzone');
 window.addEventListener('dragover', (e) => { e.preventDefault(); dropzone.style.display = 'flex'; });
 window.addEventListener('dragleave', (e) => { if (!e.relatedTarget) dropzone.style.display = 'none'; });
 window.addEventListener('drop', (e) => {
   e.preventDefault();
   dropzone.style.display = 'none';
-  if (e.dataTransfer.files.length) loadModelFiles(e.dataTransfer.files);
+  if (e.dataTransfer.files.length) loadFiles(e.dataTransfer.files);
 });
 
-// 縮放/旋轉會改變幾何位置，需要重建 BVH——用 change（放開滑桿）觸發
 const prodScale = document.getElementById('prodScale');
 const prodRot = document.getElementById('prodRot');
 prodScale.addEventListener('input', () => {
   document.getElementById('prodScaleV').textContent = num2(prodScale.value);
-});
-prodScale.addEventListener('change', () => {
   productGroup.scale.setScalar(parseFloat(prodScale.value));
-  rebuildScene();
+  invalidate();
 });
 prodRot.addEventListener('input', () => {
   document.getElementById('prodRotV').textContent = deg(prodRot.value);
-});
-prodRot.addEventListener('change', () => {
   productGroup.rotation.y = THREE.MathUtils.degToRad(parseFloat(prodRot.value));
-  rebuildScene();
+  invalidate();
 });
 
+// ---------- 影片 3D 掃描 UI（演算法在 scan.js） ----------
+const isVideoFile = (f) => /^video\//.test(f.type) || /\.(mp4|mov|webm|m4v|mkv)$/i.test(f.name);
+const scanEl = (id) => document.getElementById(id);
+let scanData = null;      // 去背與校正的結果，調裁切時重用
+let scanRoot = null;      // 目前的掃描結果：替身網格，splat 掛在它底下
+let scanInfo = null;      // buildMesh 的結果（三角形數、splat 起始點）
+let scanSplat = null;     // { view: SplatView, model: 未裁底的資料, cut: 裁過的, n, psnr }
+let scanCancelled = false;
+
+async function scanStep(p, text) {
+  if (scanCancelled) throw new Error('已取消');
+  scanEl('scanBar').value = p;
+  setScanMsg(`${Math.round(p * 100)}%　${text}`);
+  await new Promise((r) => setTimeout(r, 0)); // 讓畫面更新、按得到取消
+}
+function setScanMsg(text, warn) {
+  scanEl('scanMsg').textContent = text;
+  scanEl('scanMsg').style.color = warn ? '#e8a13c' : 'var(--dim)';
+}
+const scanOptions = () => ({
+  method: scanEl('scanMethod').value, solver: scanEl('scanSolver').value, motion: scanEl('scanMotion').value,
+  laps: scanEl('scanLaps').value, direction: scanEl('scanDir').value,
+  count: +scanEl('scanCount').value, cutBottom: +scanEl('scanCut').value,
+});
+
+async function withScanBusy(fn) {
+  if (scanBusy) return;
+  scanBusy = true; scanCancelled = false;
+  scanEl('btnScan').disabled = true;
+  scanEl('btnScanCancel').style.display = '';
+  scanEl('scanBar').style.display = 'block';
+  try { await fn(); } catch (err) {
+    if (!scanCancelled) console.error(err);
+    setScanMsg(scanCancelled ? '已取消掃描' : '⚠ ' + (err.message || err), !scanCancelled);
+  } finally {
+    scanBusy = false;
+    scanEl('btnScan').disabled = false;
+    scanEl('btnScanCancel').style.display = 'none';
+    scanEl('scanBar').style.display = 'none';
+  }
+}
+
+async function meshFromScan() {
+  const depth = scanSplat && SplatDepth.make(renderer, scanSplat.model);
+  scanData.depthOf = depth && ((v) => depth.of(v));
+  try { scanInfo = await buildMesh(scanData, scanOptions(), scanStep); } finally { if (depth) depth.dispose(); }
+  scanRoot = normalizeModel(scanInfo.root);
+  setProduct(scanRoot);
+  setLoadMsg('');
+  if (scanSplat) viewSplat();
+  showScan();
+}
+
+// 有 splat 時網格仍在場景裡，只是不畫出來：splat 打光用的法線、卡通模式和 AI 條件圖都靠它。沒有 WebGPU 時才直接顯示網格
+function showSplat() {
+  const mesh = scanRoot && scanRoot.getObjectByName('3D 掃描');
+  if (!mesh || scanRoot.parent !== productGroup) return;
+  const on = !!scanSplat;
+  if (scanSplat) {
+    const { view } = scanSplat;
+    view.standIn = mesh;
+    if (!view.lit) view.lightBy(mesh.geometry, renderer.extensions.has('EXT_float_blend'));
+    view.mat.uniforms.relight.value = +scanEl('scanRelight').value;
+    scanRoot.add(view.anchor);
+    // 以 splat 的底部落地：網格底下常有重建的碎塊，照它落地 splat 會浮起來。兩者一起移，條件圖才對得上
+    scanRoot.position.y = -view.bottom * scanRoot.scale.y;
+  }
+  mesh.material.colorWrite = mesh.material.depthWrite = !on;
+  studio.splat = on ? scanSplat.view : null;
+  scanEl('btnSplatSave').disabled = !scanSplat;
+  document.getElementById('matSection').style.display = on ? 'none' : ''; // 材質只對網格有用
+  invalidate();
+}
+
+function showScan() {
+  showSplat();
+  scanEl('btnSplat').disabled = !canTrain();
+  const { cal, frames, pace, warnings } = scanData;
+  setScanMsg([`完成：${frames.length} 個視角`,
+    `${cal.handheld ? '手持繞拍' : '轉盤'}　${cal.kind === 'sfm' ? '特徵點求解' : '輪廓求解'}　仰角 ${cal.g.e.toFixed(0)}°　${cal.trusted ? `重投影誤差 ${cal.rms.toFixed(2)}` : `輪廓誤差 ${cal.loss.toFixed(1)}`} px`,
+    ...(pace && pace.uneven && cal.kind !== 'sfm' ? ['轉速不平均，已用光流改取轉角等距的影格'] : []),
+    ...(scanSplat ? [`Splat ${scanSplat.n.toLocaleString()} 顆　PSNR ${scanSplat.psnr.toFixed(1)} dB`] : []),
+    ...warnings.map((w) => '⚠ ' + w)].join('\n'), warnings.length > 0);
+}
+
+// 底部裁切對 splat 與網格用同一個高度
+function viewSplat() {
+  const s = scanSplat, cut = scanInfo.floor > -Infinity ? cutBelow(s.model, scanInfo.floor) : s.model;
+  if (s.view) { s.view.anchor.removeFromParent(); s.view.dispose(); }
+  Object.assign(s, { view: new SplatView(cut), n: cut.n, cut });
+}
+
+function dropSplat() {
+  if (!scanSplat) return;
+  studio.splat = null;
+  if (scanSplat.view) { scanSplat.view.anchor.removeFromParent(); scanSplat.view.dispose(); }
+  scanSplat = null;
+}
+
+async function splatFromScan() {
+  const views = viewsOf(scanData.frames, scanData.cal), { scene } = scanData;
+  const res = await trainSplat(views, scene ? scanData.seeds : scanInfo.seeds, +scanEl('scanIters').value, scanStep, !scene);
+  let model = res;
+  if (scene) {
+    await scanStep(0.99, '切出主體');
+    model = cutSubject(res, scanData.votes || (scanData.votes = views.map((v) => ({ ...v }))), vote, scanData.center, scanData.radius);
+    if (model.n < 200) throw new Error('切不出主體，請檢查去背預覽');
+    scanData.base = baseHeight(model);
+    model = cutBelow(model, scanData.base);
+    scanData.box = modelBox(model);
+    for (const v of views) { setMask(v.f, silhouette(model, v)); await new Promise((r) => setTimeout(r, 0)); }
+  }
+  dropSplat();
+  scanSplat = { model, psnr: res.psnr };
+  return meshFromScan(); // 有了 splat 的深度，網格重建一次會準很多
+}
+
+function runScan(file) {
+  scanEl('scanSection').open = true;
+  return withScanBusy(async () => {
+    scanEl('scanSheet').style.display = 'none';
+    const data = await scanVideo(file, scanOptions(), scanStep);
+    loadedSplat = null; document.getElementById('splatUp').disabled = true;
+    scanData = data; // 成功才換掉，取消或失敗時仍可調整上一次的結果
+    dropSplat();
+    drawMaskSheet(scanEl('scanSheet'), data.all);
+    scanEl('scanSheet').style.display = 'block';
+    // 手持影片先訓練再切主體，網格由結果推得；其他情況先有網格，splat 是加值
+    if (data.scene) return splatFromScan();
+    await meshFromScan();
+    if (canTrain()) await splatFromScan();
+  });
+}
+
+scanEl('btnScan').addEventListener('click', () => scanEl('scanInput').click());
+scanEl('scanInput').addEventListener('change', (e) => {
+  const f = e.target.files[0];
+  e.target.value = '';
+  if (f) runScan(f);
+});
+scanEl('btnScanCancel').addEventListener('click', () => { scanCancelled = true; });
+for (const [id, fmt] of [['scanCount', (v) => (+v ? v : '自動')], ['scanCut', (v) => `${Math.round(v * 100)}%`]]) {
+  scanEl(id).addEventListener('input', (e) => { scanEl(id + 'V').textContent = fmt(e.target.value); });
+}
+scanEl('scanCut').addEventListener('change', () => { if (scanData) withScanBusy(meshFromScan); else replaceSplat(); });
+scanEl('btnSplat').addEventListener('click', () => { if (scanData) withScanBusy(splatFromScan); });
+scanEl('scanRelight').addEventListener('input', (e) => {
+  scanEl('scanRelightV').textContent = (+e.target.value).toFixed(2);
+  if (scanSplat && scanSplat.view) scanSplat.view.mat.uniforms.relight.value = +e.target.value;
+  invalidate();
+});
+scanEl('btnSplatSave').addEventListener('click', () => downloadBlob(toPly(scanSplat.cut), `scan-${stamp()}.ply`));
+if (!canTrain()) scanEl('splatNote').textContent = '⚠ 這個瀏覽器沒有 WebGPU，無法訓練 splat，掃描結果會比較粗糙。';
+
 // ---------- 材質編輯 ----------
-// glTF 載入器只在有對應擴充時才給 MeshPhysicalMaterial，一般是 MeshStandardMaterial。
-// path tracer 讀得到 transmission / clearcoat / sheen 等屬性，但光柵化預覽要 Physical 才畫得出來，
-// 所以載入時統一升級。換掉材質物件之後必須 rebuildScene（setProduct 會做）；
-// 之後只改數值，呼叫 updateMaterials() 就夠了。
+// 只在直接顯示網格時有用（沒有 WebGPU、無法訓練 splat）。掃描表面是 MeshStandardMaterial，
+// transmission / clearcoat / sheen 要 Physical 才畫得出來，所以放進場景時統一升級。
 const MAT_NUM_KEYS = ['metalness', 'roughness', 'transmission', 'ior', 'thickness', 'attenuationDistance',
   'clearcoat', 'clearcoatRoughness', 'sheen', 'sheenRoughness', 'iridescence', 'specularIntensity',
   'emissiveIntensity', 'opacity'];
@@ -831,16 +748,7 @@ function upgradeMaterials(root) {
   });
 }
 
-// 同一幀內多次調整只上傳一次（updateMaterials 會重傳貼圖陣列，貼圖多的模型不便宜）
-let matDirty = false;
-function markMaterialsDirty() {
-  if (matDirty) return;
-  matDirty = true;
-  requestAnimationFrame(() => {
-    matDirty = false;
-    if (pathTracer._materials) pathTracer.updateMaterials();
-  });
-}
+const markMaterialsDirty = invalidate;
 
 const MAT_PRESETS = {
   '拋光金屬': { metalness: 1, roughness: 0.06, transmission: 0, clearcoat: 0, sheen: 0 },
@@ -1033,30 +941,130 @@ function bindSlider(id, fmt, fn) {
 
 bindSlider('envInt', num2, (v) => {
   scene.environmentIntensity = v;
-  scene.backgroundIntensity = v;
-  pathTracer.updateEnvironment();
+  invalidate();
 });
-document.getElementById('cycColor').addEventListener('input', (e) => {
-  cycMat.color.set(e.target.value);
-  pathTracer.updateMaterials();
-});
-bindSlider('cycRough', num2, (v) => {
-  cycMat.roughness = v;
-  pathTracer.updateMaterials();
-});
-
-
-bindSlider('bounces', (v) => `${v}`, (v) => {
-  pathTracer.bounces = v;
-  pathTracer.reset();
-});
-bindSlider('resScale', num2, (v) => {
-  pathTracer.renderScale = v;
-  pathTracer.reset();
-});
+for (const [id, key] of [['shDense', 'density'], ['shSoft', 'softness']]) bindSlider(id, num2, (v) => { studio[key] = v; invalidate(); });
+for (const [id, fn] of Object.entries({
+  bgColor: (v) => { stand.bg = v; applyBackdrop(); },
+  standColor: (v) => standMat.color.set(v),
+  standShape: (v) => { stand.shape = v; buildStand(); },
+})) document.getElementById(id).addEventListener('input', (e) => { fn(e.target.value); invalidate(); });
+bindSlider('standSize', num2, (v) => { stand.size = v; buildStand(); invalidate(); });
+bindSlider('standHeight', num2, (v) => { stand.height = v; buildStand(); invalidate(); });
+bindSlider('standRough', num2, (v) => { standMat.roughness = v; invalidate(); });
 bindSlider('exposure', num2, (v) => {
   renderer.toneMappingExposure = v;
 });
+
+// ---------- 濾鏡（後製調色） ----------
+// 疊在成品上的後製，不用重新計算，兩種渲染模式都適用。
+// 預覽用 CSS filter（畫布）＋兩個疊層（soft-light 色溫、暗角）；
+// 存 PNG 時用 2D canvas 的 ctx.filter 與同樣的混色公式重畫一次，兩邊在 Chromium 走同一套濾鏡實作。
+const FX_DEFAULT = { brightness: 1, contrast: 1, saturate: 1, hue: 0, warmth: 0, grayscale: 0, sepia: 0, vignette: 0 };
+const fx = { on: true, ...FX_DEFAULT };
+
+const FX_PRESETS = {
+  '原圖': {},
+  '黑白': { grayscale: 1, contrast: 1.12 },
+  '懷舊': { sepia: 0.6, contrast: 0.95, saturate: 0.85, vignette: 0.35 },
+  '暖調': { warmth: 0.4, saturate: 1.05 },
+  '冷調': { warmth: -0.4, brightness: 1.02 },
+  '高對比': { contrast: 1.35, saturate: 1.15 },
+  '柔和': { contrast: 0.85, brightness: 1.05, saturate: 0.9 },
+  '褪色': { contrast: 0.8, saturate: 0.6, brightness: 1.08, sepia: 0.15 },
+  '鮮豔': { saturate: 1.5, contrast: 1.1, vignette: 0.15 },
+};
+
+// 滑桿 id → 狀態欄位、顯示格式
+const FX_SLIDERS = {
+  fxBrightness: ['brightness', num2], fxContrast: ['contrast', num2], fxSaturate: ['saturate', num2],
+  fxHue: ['hue', deg], fxWarmth: ['warmth', num2], fxGrayscale: ['grayscale', num2],
+  fxSepia: ['sepia', num2], fxVignetteAmt: ['vignette', num2],
+};
+
+const fxCss = () => `brightness(${fx.brightness}) contrast(${fx.contrast}) saturate(${fx.saturate}) ` +
+  `hue-rotate(${fx.hue}deg) grayscale(${fx.grayscale}) sepia(${fx.sepia})`;
+const fxIsIdentity = () => Object.keys(FX_DEFAULT).every((k) => fx[k] === FX_DEFAULT[k]);
+const fxActive = () => fx.on && !fxIsIdentity();
+// 冷暖：正 = 橘、負 = 藍，以 soft-light 疊上去（保留明暗、只偏色）
+const fxTintColor = () => (fx.warmth >= 0 ? '255,150,60' : '60,140,255');
+// 暗角：依畫面比例的橢圓（CSS 的 farthest-corner），中心 45% 以內不受影響
+const FX_VIG_INNER = 0.45;
+
+const fxTintEl = document.getElementById('fxTint');
+const fxVigEl = document.getElementById('fxVignette');
+
+function applyFx() {
+  const on = fxActive();
+  renderer.domElement.style.filter = on ? fxCss() : '';
+  const tint = on && fx.warmth !== 0;
+  fxTintEl.style.display = tint ? 'block' : 'none';
+  if (tint) fxTintEl.style.background = `rgba(${fxTintColor()},${Math.abs(fx.warmth)})`;
+  const vig = on && fx.vignette > 0;
+  fxVigEl.style.display = vig ? 'block' : 'none';
+  if (vig) {
+    fxVigEl.style.background = `radial-gradient(ellipse farthest-corner at center, ` +
+      `rgba(0,0,0,0) ${FX_VIG_INNER * 100}%, rgba(0,0,0,${fx.vignette * 0.85}) 100%)`;
+  }
+}
+
+// 把目前畫面套上濾鏡畫到新畫布（存 PNG 用）；沒有濾鏡就直接回傳原畫布
+function canvasWithFx(src) {
+  if (!fxActive()) return src;
+  const w = src.width, h = src.height;
+  const cv = document.createElement('canvas');
+  cv.width = w; cv.height = h;
+  const ctx = cv.getContext('2d');
+  ctx.filter = fxCss();
+  ctx.drawImage(src, 0, 0);
+  ctx.filter = 'none';
+  if (fx.warmth !== 0) {
+    ctx.globalCompositeOperation = 'soft-light';
+    ctx.fillStyle = `rgba(${fxTintColor()},${Math.abs(fx.warmth)})`;
+    ctx.fillRect(0, 0, w, h);
+    ctx.globalCompositeOperation = 'source-over';
+  }
+  if (fx.vignette > 0) {
+    // 單位圓縮放成畫面比例的橢圓；farthest-corner 的半徑在單位座標下是 √2
+    ctx.save();
+    ctx.translate(w / 2, h / 2);
+    ctx.scale(w / 2, h / 2);
+    const R = Math.SQRT2;
+    const g = ctx.createRadialGradient(0, 0, 0, 0, 0, R);
+    g.addColorStop(FX_VIG_INNER, 'rgba(0,0,0,0)');
+    g.addColorStop(1, `rgba(0,0,0,${fx.vignette * 0.85})`);
+    ctx.fillStyle = g;
+    ctx.fillRect(-1, -1, 2, 2);
+    ctx.restore();
+  }
+  return cv;
+}
+
+function syncFxUI() {
+  for (const [id, [key, fmt]] of Object.entries(FX_SLIDERS)) {
+    document.getElementById(id).value = fx[key];
+    document.getElementById(id + 'V').textContent = fmt(fx[key]);
+  }
+  document.getElementById('fxOn').checked = fx.on;
+}
+
+for (const [id, [key]] of Object.entries(FX_SLIDERS)) {
+  bindSlider(id, FX_SLIDERS[id][1], (v) => { fx[key] = v; applyFx(); });
+}
+document.getElementById('fxOn').addEventListener('change', (e) => { fx.on = e.target.checked; applyFx(); });
+{
+  const box = document.getElementById('fxPresets');
+  for (const [name, vals] of Object.entries(FX_PRESETS)) {
+    const b = document.createElement('button');
+    b.textContent = name;
+    b.addEventListener('click', () => {
+      Object.assign(fx, FX_DEFAULT, vals, { on: true });
+      syncFxUI();
+      applyFx();
+    });
+    box.appendChild(b);
+  }
+}
 
 // ---------- 渲染模式 UI ----------
 function syncRenderModeRows() {
@@ -1064,13 +1072,10 @@ function syncRenderModeRows() {
   for (const id of ['rowToonBands', 'rowToonOutline', 'rowToonColor']) {
     document.getElementById(id).style.display = toon ? '' : 'none';
   }
-  // 互動預覽只有 path tracing 才用得到
-  const ptOnly = render2D.mode === 'pt';
-  document.getElementById('previewMode').closest('.row').style.display = ptOnly ? '' : 'none';
 }
 document.getElementById('renderMode').addEventListener('change', (e) => {
   render2D.mode = e.target.value;
-  if (render2D.mode === 'pt') pathTracer.reset();  // 切回來要重新累積
+  invalidate();
   syncRenderModeRows();
 });
 bindSlider('toonBands', (v) => `${Math.round(v)}`, (v) => {
@@ -1083,68 +1088,14 @@ document.getElementById('toonColor').addEventListener('input', (e) => {
 });
 syncRenderModeRows();
 
-// ---------- 互動預覽 UI ----------
-function syncPreviewRows() {
-  // 預覽解析度只對低解析度追蹤有意義
-  document.getElementById('rowLowRes').style.display = preview.mode === 'lowres' ? '' : 'none';
-}
-document.getElementById('previewMode').addEventListener('change', (e) => {
-  preview.mode = e.target.value;
-  applyPreviewMode();
-  syncPreviewRows();
-});
-bindSlider('lowResScale', num2, (v) => {
-  preview.lowResScale = v;
-  applyPreviewMode();
-});
-bindSlider('fadeDur', (v) => `${Math.round(v)}`, (v) => {
-  preview.fade = v;
-  applyPreviewMode();
-});
-syncPreviewRows();
-
-// ---------- 鏡頭 UI ----------
-bindSlider('focalLen', (v) => `${Math.round(v)}mm`, (v) => { lens.focalLength = v; applyLens(); });
-bindSlider('fStop', (v) => `f/${(+v).toFixed(1)}`, (v) => { lens.fStop = v; applyLens(); });
-bindSlider('focusDist', num2, (v) => {
-  lens.focusDistance = v;
-  // 手動調整對焦環就等於關掉自動對焦，否則下一次轉視角就被蓋掉
-  if (lens.autoFocus) {
-    lens.autoFocus = false;
-    document.getElementById('autoFocusChk').checked = false;
-  }
-  applyLens();
-});
-bindSlider('bladeRot', deg, (v) => { lens.bladeRotation = v; applyLens(); });
-bindSlider('anamorphic', num2, (v) => { lens.anamorphic = v; applyLens(); });
-bindSlider('distortK1', num3, (v) => { lens.k1 = v; applyLens(); });
-document.getElementById('dofChk').addEventListener('change', (e) => {
-  lens.dof = e.target.checked;
-  applyLens();
-});
-document.getElementById('autoFocusChk').addEventListener('change', (e) => {
-  lens.autoFocus = e.target.checked;
-  if (syncAutoFocus()) applyLens();
-});
-document.getElementById('blades').addEventListener('change', (e) => {
-  lens.blades = parseInt(e.target.value, 10);
-  applyLens();
-});
-
-document.getElementById('btnPause').addEventListener('click', (e) => {
-  paused = !paused;
-  e.target.textContent = paused ? '繼續渲染' : '暫停渲染';
-});
-document.getElementById('btnReset').addEventListener('click', () => pathTracer.reset());
 document.getElementById('btnView').addEventListener('click', () => {
   camera.position.set(1.8, 1.25, 3.2);
   controls.target.set(0, 0.45, 0);
   controls.update();
-  pathTracer.updateCamera();
 });
 // ---------- 輸出：PNG（螢幕所見）與 DNG（線性 RAW） ----------
 // PNG 存的是畫面：已色調映射、8-bit、亮部已壓縮。
-// DNG 存的是 path tracer 累積緩衝裡「色調映射之前」的 32-bit 浮點輻射值，
+// DNG 存的是多格平均緩衝裡「色調映射之前」的 32-bit 浮點輻射值，
 // 亮部保留額外寬容度，可以在 Lightroom / Camera Raw 用曝光與高光還原救回來。
 // （NEF 是 Nikon 專有的感光元件馬賽克格式，渲染輸出寫不出合法的 NEF；
 //   DNG 的 LinearRaw 才是規格允許、給已去馬賽克 RGB 用的 RAW 容器。）
@@ -1164,19 +1115,10 @@ const stamp = () => {
 };
 
 document.getElementById('btnSave').addEventListener('click', () => {
-  pathTracer.renderSample(); // 重繪一次乾淨畫面，照片裡不含燈光圖示
-  renderer.domElement.toBlob((b) => downloadBlob(b, `studio-${stamp()}.png`), 'image/png');
+  drawClean(); // 重繪一次乾淨畫面，照片裡不含燈光圖示
+  // 濾鏡在預覽時是 CSS，不在畫布像素裡，所以輸出時要再套一次
+  canvasWithFx(renderer.domElement).toBlob((b) => downloadBlob(b, `studio-${stamp()}.png`), 'image/png');
 });
-
-// 讀回累積緩衝：FloatType RGBA，內容已是各取樣的平均值（線性、未映射）
-function captureLinearRGB() {
-  const target = pathTracer._pathTracer && pathTracer._pathTracer.target;
-  if (!target) throw new Error('找不到 path tracer 的累積緩衝');
-  const w = target.width, h = target.height;
-  const src = new Float32Array(w * h * 4);
-  renderer.readRenderTargetPixels(target, 0, 0, w, h, src);
-  return { w, h, src };
-}
 
 // 白點之上保留 3 級亮部空間：線性 1.0 → 8192，到 65535 前還有 3 EV 沒被裁掉
 const DNG_HEADROOM_STOPS = 3;
@@ -1227,14 +1169,14 @@ function encodeLinearDNG(w, h, u16) {
     e(259, TT.SHORT, [1]),                // Compression：無壓縮
     e(262, TT.SHORT, [34892]),            // PhotometricInterpretation：LinearRaw
     e(271, TT.ASCII, ascii('Virtual Studio')),
-    e(272, TT.ASCII, ascii('Path Tracer')),
+    e(272, TT.ASCII, ascii('Studio Renderer')),
     e(273, TT.LONG, [0]),                 // StripOffsets：排版後填入
     e(274, TT.SHORT, [1]),                // Orientation
     e(277, TT.SHORT, [3]),                // SamplesPerPixel
     e(278, TT.LONG, [h]),                 // RowsPerStrip
     e(279, TT.LONG, [imageBytes]),        // StripByteCounts
     e(284, TT.SHORT, [1]),                // PlanarConfiguration：交錯
-    e(305, TT.ASCII, ascii('Virtual Studio (three-gpu-pathtracer)')),
+    e(305, TT.ASCII, ascii('Virtual Studio')),
     e(306, TT.ASCII, ascii(dateStr)),
     e(50706, TT.BYTE, [1, 4, 0, 0]),      // DNGVersion
     e(50707, TT.BYTE, [1, 1, 0, 0]),      // DNGBackwardVersion
@@ -1310,7 +1252,7 @@ document.getElementById('btnSaveRaw').addEventListener('click', (ev) => {
   // 讓瀏覽器先畫出按鈕狀態；編碼幾百萬像素會卡住主執行緒
   setTimeout(() => {
     try {
-      const { w, h, src } = captureLinearRGB();
+      const { w, h, src } = studio.readLinear();
       const u16 = linearToU16(w, h, src, renderer.toneMappingExposure);
       downloadBlob(encodeLinearDNG(w, h, u16), `studio-${stamp()}.dng`);
     } catch (err) {
@@ -1324,7 +1266,7 @@ document.getElementById('btnSaveRaw').addEventListener('click', (ev) => {
 });
 
 // ---------- AI 生成用條件圖 ----------
-// image gen model 沒辦法從單張圖可靠地換角度，但也不需要——角度由 path tracer 決定。
+// image gen model 沒辦法從單張圖可靠地換角度，但也不需要——角度由攝影棚決定。
 // 這三張圖是把「這個角度」精確交給 AI 的橋樑：depth 與 normal 是 ControlNet 的
 // 標準條件輸入，遮罩用來去背或局部重繪。全部用目前鏡頭與畫布尺寸算，與 PNG 成品像素對齊。
 const AOV_VS = /* glsl */`
@@ -1364,10 +1306,10 @@ function renderAOV(kind) {
   const prevClear = new THREE.Color();
   renderer.getClearColor(prevClear);
   const prevAlpha = renderer.getClearAlpha();
-  const prevCyc = cyclorama.visible;
+  const prevStage = stage.visible;
 
   scene.background = null; // 背景清成 0，這樣「沒有幾何」可以被明確辨認
-  if (kind === 'mask') cyclorama.visible = false;
+  if (kind === 'mask') stage.visible = false;
   scene.overrideMaterial = isDepth ? aovDepthMat : (kind === 'normal' ? aovNormalMat : aovMaskMat);
 
   renderer.setRenderTarget(rt);
@@ -1380,7 +1322,7 @@ function renderAOV(kind) {
 
   scene.overrideMaterial = null;
   scene.background = prevBg;
-  cyclorama.visible = prevCyc;
+  stage.visible = prevStage;
   renderer.setRenderTarget(prevTarget);
   renderer.setClearColor(prevClear, prevAlpha);
   rt.dispose();
@@ -1441,9 +1383,8 @@ function exportAOV(kind) {
     canvas.toBlob((b) => downloadBlob(b, `studio-${stamp()}-${kind}.png`), 'image/png');
     let text = `已匯出${AOV_LABEL[kind]}（${w}×${h}）`;
     if (range) text += `　深度範圍 ${range[0].toFixed(2)}–${range[1].toFixed(2)}（近=白）`;
-    if (lens.k1 !== 0) text += '　⚠ 鏡頭畸變不為 0，條件圖不會畸變、與成品會有偏差';
     msg.textContent = text;
-    msg.style.color = lens.k1 !== 0 ? '#e8a13c' : 'var(--dim)';
+    msg.style.color = 'var(--dim)';
   } catch (err) {
     console.error(err);
     msg.textContent = '⚠ 匯出失敗：' + (err.message || err);
@@ -1462,9 +1403,9 @@ function resize() {
   camera.aspect = w / h;
   // three 的焦距是由片幅高度推算的，而片幅高度隨長寬比變動，
   // 所以改變視窗大小後要用 mm 重設一次，焦距數值才會是權威的那個
-  camera.setFocalLength(lens.focalLength);
+  camera.setFocalLength(FOCAL_LENGTH);
   camera.updateProjectionMatrix();
-  pathTracer.updateCamera();
+  invalidate();
 }
 // 防抖動：拖曳視窗大小時不要每一格都重置取樣累積
 let resizeTimer = 0;
@@ -1473,10 +1414,9 @@ window.addEventListener('resize', () => {
   resizeTimer = setTimeout(resize, 150);
 });
 
-// ---------- 一般渲染（光柵化）與卡通著色 ----------
+// ---------- 卡通著色 ----------
 // Toon 本質上是光柵化的技法：把連續的光照量化成幾個色階，再加描邊。
-// Path tracing 算的是物理正確的光傳輸，沒有「卡通」這種東西，
-// 所以這裡是另一條渲染路徑，而不是疊在 path tracing 結果上的濾鏡。
+// 所以這裡是另一條渲染路徑，而不是疊在成品上的濾鏡。
 // （狀態物件 render2D 宣告在檔案前段，因為 UI 區塊會先用到它）
 
 // 階調貼圖：決定光照被切成幾段。NearestFilter 才會是硬邊的色階。
@@ -1500,8 +1440,10 @@ function toonMaterial(src) {
     m = new THREE.MeshToonMaterial({
       color: src.color ? src.color.clone() : new THREE.Color(0xffffff),
       map: src.map || null,
+      vertexColors: src.vertexColors,
       gradientMap: gradientMap || buildGradientMap(render2D.bands),
       side: src.side !== undefined ? src.side : THREE.FrontSide,
+      shadowSide: THREE.DoubleSide,
     });
     toonMats.set(src, m);
   } else if (src.color) {
@@ -1516,7 +1458,7 @@ const outlineMat = new THREE.ShaderMaterial({
   vertexShader: /* glsl */`
     uniform float uThickness;
     void main() {
-      vec3 p = position + normalize(normal) * uThickness;
+      vec3 p = position + normalize(normal) * uThickness / length(modelMatrix[0].xyz); // 粗細以場景單位計
       gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
     }`,
   fragmentShader: /* glsl */`
@@ -1526,93 +1468,84 @@ const outlineMat = new THREE.ShaderMaterial({
 });
 
 function eachSceneMesh(fn) {
-  scene.traverse((o) => { if (o.isMesh && o.material) fn(o); });
+  scene.traverse((o) => { if (o.isMesh && o.material && o !== floor) fn(o); });
 }
 
-function renderRaster(toon) {
+function renderToon() {
+  studio.jitter(0, true);
+  invalidate(); // 探針的狀態被卡通模式改過，切回來要重算
   renderer.setRenderTarget(null);
-  renderer.clear();
+  // 第一趟：卡通著色的正面（連同背景）
+  const swapped = [];
+  eachSceneMesh((o) => { swapped.push([o, o.material]); o.material = toonMaterial(o.material); });
+  renderer.render(scene, camera);
+  for (const [o, mat] of swapped) o.material = mat;
 
-  if (toon) {
-    // 第一趟：外推的背面，形成輪廓
-    outlineMat.uniforms.uThickness.value = render2D.outline;
-    outlineMat.uniforms.uColor.value.set(render2D.outlineColor);
-    scene.overrideMaterial = outlineMat;
-    renderer.render(scene, camera);
-    scene.overrideMaterial = null;
+  // 第二趟：外推的背面，被正面擋住的部分靠深度剔除，露出來的就是輪廓。
+  // 背景要先拿掉，否則會被覆寫材質重畫一次
+  outlineMat.uniforms.uThickness.value = render2D.outline;
+  outlineMat.uniforms.uColor.value.set(render2D.outlineColor);
+  const bg = scene.background;
+  scene.background = null;
+  scene.overrideMaterial = outlineMat;
+  renderer.autoClear = false;
+  renderer.render(scene, camera);
+  renderer.autoClear = true;
+  scene.overrideMaterial = null;
+  scene.background = bg;
+}
 
-    // 第二趟：卡通著色的正面，疊在輪廓之上
-    const swapped = [];
-    eachSceneMesh((o) => { swapped.push([o, o.material]); o.material = toonMaterial(o.material); });
-    renderer.autoClear = false;
-    renderer.render(scene, camera);
-    renderer.autoClear = true;
-    for (const [o, mat] of swapped) o.material = mat;
-  } else {
-    renderer.render(scene, camera);
-  }
+// 不含燈光圖示的成品畫面，累積到最乾淨為止
+function drawClean() {
+  if (render2D.mode === 'toon') return renderToon();
+  studio.settle();
+  studio.present();
+}
 
-  if (showHelpers) {
-    renderer.autoClear = false;
-    renderer.clearDepth();
-    renderer.render(overlayScene, camera);
-    renderer.autoClear = true;
-  }
+// 燈光圖示、拖曳箭頭都畫在成品上層；各自的 visible 決定要不要出現
+function renderOverlay() {
+  renderer.autoClear = false;
+  renderer.clearDepth();
+  renderer.render(overlayScene, camera);
+  renderer.autoClear = true;
 }
 
 function animate() {
   requestAnimationFrame(animate);
   controls.update();
 
-  if (render2D.mode !== 'pt') {
-    renderRaster(render2D.mode === 'toon');
-    statusEl.innerHTML = render2D.mode === 'toon'
-      ? `卡通著色　|　${render2D.bands} 階　|　燈：${lights.filter(l => l.enabled).length} 盞`
-      : `一般渲染（光柵化）　|　燈：${lights.filter(l => l.enabled).length} 盞`;
-    return;
-  }
+  if (scanBusy) return; // 掃描計算中：把 GPU 讓出來，畫面停在最後一格
 
-  if (!paused) {
-    pathTracer.renderSample();
-    if (showHelpers) {
-      // 燈光圖示與拖曳箭頭畫在 path tracing 結果上層
-      renderer.autoClear = false;
-      renderer.clearDepth();
-      renderer.render(overlayScene, camera);
-      renderer.autoClear = true;
-    }
+  const on = `燈：${lights.filter((l) => l.enabled).length} 盞`;
+  if (render2D.mode === 'toon') {
+    renderToon();
+    statusEl.textContent = `卡通著色　|　${render2D.bands} 階　|　${on}`;
+  } else {
+    studio.render();
+    statusEl.textContent = `${studio.splat ? 'Splat　|　' : ''}柔化陰影 ${Math.round((studio.samples / SAMPLES) * 100)}%　|　${on}`;
   }
-  statusEl.innerHTML = pathTracer.isCompiling
-    ? '首次啟動：編譯 shader 中…（約幾秒）'
-    : `取樣數：${Math.floor(pathTracer.samples)}　|　燈：${lights.filter(l => l.enabled).length} 盞`;
+  renderOverlay();
 }
 
 // ---------- 啟動 ----------
 resize();
 
 // 預設雙燈：主燈（左前上方偏暖）＋補光（右側較弱偏冷）
-createLight('softbox', { azimuth: -38, elevation: 45, distance: 2.2, intensity: 8, kelvin: 5300, width: 1.2, height: 1.2 });
-createLight('softbox', { azimuth: 55, elevation: 18, distance: 2.6, intensity: 2.5, kelvin: 7000, width: 1.4, height: 1.0 });
+createLight('softbox', { azimuth: -38, elevation: 45, distance: 2.2, intensity: 14, kelvin: 5300, width: 1.2, height: 1.2 });
+createLight('softbox', { azimuth: 55, elevation: 18, distance: 2.6, intensity: 5, kelvin: 7000, width: 1.4, height: 1.0 });
 selectLight(lights[0]);
 
-applyLens(); // 用 mm 設定視角，並依景深開關決定要不要編譯景深程式碼
-syncAutoFocus();
 
-rebuildScene();
+invalidate();
 animate();
-
-// 預載內建香水瓶模型；萬一檔案不在就退回程式生成的戒指，畫面不會開天窗
-// 失敗時不放替代品，錯誤訊息會顯示在面板上（場景仍有背景牆可打光）
-loadDemoProduct('perfumeGlb').catch(() => {});
-
 
 // 除錯用
 window.__studio = {
-  THREE, pathTracer, scene, camera, renderer, lights, helperMap, tc, overlayScene,
-  lens, applyLens, syncAutoFocus, renderAOV, aovToCanvas, preview, applyPreviewMode,
-  render2D, renderRaster, buildGradientMap,
-  DEMO_PRODUCTS, loadDemoProduct, productGroup,
-  getMatList: () => matList, selectMaterial, getSelectedMat: () => selectedMat,
-  captureLinearRGB, linearToU16, encodeLinearDNG,
+  THREE, studio, scene, camera, renderer, lights, helperMap, tc, overlayScene,
+  renderAOV, fx, applyFx, canvasWithFx, aovToCanvas, drawClean,
+  render2D, renderToon, buildGradientMap,
+  loadFiles, productGroup,
+  runScan, getScan: () => ({ data: scanData, root: scanRoot, splat: scanSplat }), getMatList: () => matList, selectMaterial, getSelectedMat: () => selectedMat,
+  linearToU16, encodeLinearDNG,
   getSelected: () => selected,
 };
