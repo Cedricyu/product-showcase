@@ -32,6 +32,17 @@ function makeCanvas(w, h) {
   return c;
 }
 
+// 重複使用的暫存畫布：iOS 對畫布總量有上限，用完又很慢才釋放，不能每格新開一張
+const scratch = {};
+function scratchCtx(name, w, h) {
+  const c = scratch[name] || (scratch[name] = makeCanvas(w, h));
+  if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  ctx.imageSmoothingQuality = 'high';
+  return ctx;
+}
+function dropScratch() { for (const k in scratch) { scratch[k].width = scratch[k].height = 0; delete scratch[k]; } }
+
 // ---------- 抽幀 ----------
 // 等事件。只計算頁面看得到的時間：手機鎖螢幕、切到別的 App 時瀏覽器會停止解碼。逾時回傳 false
 function once(target, ok, ms) {
@@ -78,19 +89,17 @@ async function withVideo(file, use) {
     if (!isFinite(video.duration)) await seek(video, 1e7); // MediaRecorder 錄的 WebM 沒寫長度，跳到最後面才會算出來
     const dur = isFinite(video.duration) ? video.duration : video.currentTime;
     if (!(dur > 0.5)) throw new Error('影片太短');
-    const canvases = {};
     // rect = { x, y, sw, sh, w, h }：從原始解析度裁 sw×sh，縮放成 w×h
     const grab = async (t, max, rect) => {
       if (rect) {
-        const ctx = makeCanvas(rect.w, rect.h).getContext('2d', { willReadFrequently: true });
+        const ctx = scratchCtx('crop', rect.w, rect.h);
         await seek(video, t);
-        ctx.imageSmoothingQuality = 'high';
         ctx.drawImage(video, rect.x, rect.y, rect.sw, rect.sh, 0, 0, rect.w, rect.h);
         return { w: rect.w, h: rect.h, rgba: ctx.getImageData(0, 0, rect.w, rect.h).data };
       }
       const s = Math.min(1, max / Math.max(video.videoWidth, video.videoHeight));
       const w = Math.round(video.videoWidth * s), h = Math.round(video.videoHeight * s);
-      const ctx = canvases[max] || (canvases[max] = makeCanvas(w, h).getContext('2d', { willReadFrequently: true }));
+      const ctx = scratchCtx('grab' + max, w, h);
       await seek(video, t);
       ctx.drawImage(video, 0, 0, w, h);
       return { w, h, rgba: ctx.getImageData(0, 0, w, h).data };
@@ -109,7 +118,7 @@ async function extractFrames(file, opt, step) {
     let { count } = opt;
     let times = Array.from({ length: count }, (_, i) => (i / count) * dur), pace = null;
     if (opt.motion !== 'handheld') {
-      const n = Math.round(clamp(Math.max(count * 3, dur * 6), 90, Math.max(90, dur * 24)));
+      const n = Math.round(clamp(Math.max(count * 3, dur * 6), 90, opt.lean ? 240 : Math.max(90, dur * 24)));
       const small = [];
       for (let i = 0; i < n; i++) {
         await step((i / n) * 0.6, `測量轉速 ${i + 1}/${n}`);
@@ -118,7 +127,7 @@ async function extractFrames(file, opt, step) {
       pace = await measurePace(small);
       if (pace.uneven) times = pace.pick(count).map((x) => (x / n) * dur);
       else if (pace.handheld) {
-        if (!opt.fixedCount) count = opt.count = Math.round(clamp(dur * 3.2, 64, 160)); // 長影片多取，相鄰影格才有足夠重疊
+        if (!opt.fixedCount) count = opt.count = Math.round(clamp(dur * 3.2, 64, opt.lean ? 80 : 160)); // 長影片多取，相鄰影格才有足夠重疊
         times = Array.from({ length: count }, (_, i) => (i / count) * dur);
         // 手持容易晃糊：每一段挑最銳利的那格
         const sharp = small.map(sharpness);
@@ -316,23 +325,32 @@ async function fetchModel({ url, mb }, progress) {
   return new Uint8Array(await blob.arrayBuffer());
 }
 
-async function loadSegmenter(kind, progress) {
-  const ort = await import(/* @vite-ignore */ ORT_BASE + 'ort.webgpu.min.mjs');
+// cpu：這台裝置用 WebGPU 去背時網頁曾被系統關掉，改走 CPU，慢但穩
+async function loadSegmenter(kind, progress, cpu) {
+  cpu = cpu && kind === 'fast';
+  const ort = await import(/* @vite-ignore */ ORT_BASE + (cpu ? 'ort.wasm.min.mjs' : 'ort.webgpu.min.mjs'));
   ort.env.wasm.wasmPaths = ORT_BASE;
   ort.env.wasm.numThreads = 1; // 多執行緒要 COOP/COEP 標頭，靜態伺服器與單檔版都沒有
-  const model = MODELS[kind], adapter = await navigator.gpu?.requestAdapter();
+  const model = MODELS[kind], adapter = cpu ? null : await navigator.gpu?.requestAdapter();
   if (kind === 'fine' && !adapter?.features.has('shader-f16')) throw new Error('這個裝置不支援 WebGPU 半精度運算');
   const data = await fetchModel(model, progress);
   const make = (ep) => ort.InferenceSession.create(data, { executionProviders: [ep] });
+  // 預設會留住每一層的暫存，5 MB 的模型佔到 440 MB 顯示記憶體，手機會因此當掉。這樣設平時 5 MB、最高 194 MB，結果相同
+  const gpu = kind === 'fast' ? { name: 'webgpu', preferredLayout: 'NCHW', storageBufferCacheMode: 'lazyRelease' } : 'webgpu';
   let session = null;
-  if (adapter) session = await make('webgpu').catch((err) => { if (kind === 'fine') throw err; console.warn('WebGPU 去背不可用，改用 WASM', err); return null; });
+  if (adapter) session = await make(gpu).catch((err) => { if (kind === 'fine') throw err; console.warn('WebGPU 去背不可用，改用 WASM', err); return null; });
   return (segmenter = { ort, kind, S: model.size, session: session || await make('wasm') });
+}
+
+async function releaseSegmenter() {
+  const s = segmenter;
+  segmenter = null;
+  await s?.session.release();
 }
 
 // 主體機率圖，S×S
 async function segment({ ort, session, kind, S }, src, box) {
-  const ctx = makeCanvas(S, S).getContext('2d', { willReadFrequently: true });
-  ctx.imageSmoothingQuality = 'high';
+  const ctx = scratchCtx('input', S, S);
   ctx.drawImage(src, box.x, box.y, box.w, box.h, 0, 0, S, S);
   const d = ctx.getImageData(0, 0, S, S).data, fast = kind === 'fast';
   let mx = fast ? 1 : 255;
@@ -342,8 +360,9 @@ async function segment({ ort, session, kind, S }, src, box) {
   for (let i = 0; i < S * S; i++) {
     for (let c = 0; c < 3; c++) input[c * S * S + i] = (d[i * 4 + c] / mx - M[c]) / D[c];
   }
-  const res = await session.run({ [session.inputNames[0]]: new ort.Tensor('float32', input, [1, 3, S, S]) });
-  const out = res[session.outputNames[0]].data;
+  const feed = new ort.Tensor('float32', input, [1, 3, S, S]), res = await session.run({ [session.inputNames[0]]: feed });
+  const out = Float32Array.from(res[session.outputNames[0]].data);
+  feed.dispose(); for (const k in res) res[k].dispose();
   if (!fast) return out; // 已經是 0–1
   let lo = Infinity, hi = -Infinity;
   for (const v of out) { if (v < lo) lo = v; if (v > hi) hi = v; }
@@ -379,8 +398,8 @@ function maskBox(mask, w, h) {
 
 async function maskByAI(seg, frame) {
   const { w, h } = frame;
-  const src = makeCanvas(w, h);
-  src.getContext('2d').putImageData(new ImageData(frame.rgba, w, h), 0, 0);
+  const ctx = scratchCtx('frame', w, h), src = ctx.canvas;
+  ctx.putImageData(new ImageData(frame.rgba, w, h), 0, 0);
   const paint = async (b) => cleanMask(paintMask(await segment(seg, src, b), seg.S, b, w, h), w, h);
   const first = await paint({ x: 0, y: 0, w, h });
   if (seg.kind === 'fine') return first;
@@ -1350,7 +1369,7 @@ function photoError(frames, cal) {
 }
 
 // ---------- 對外 ----------
-export const SCAN_DEFAULTS = { count: 0, method: 'ai', motion: 'auto', laps: 'auto', direction: 'auto', solver: 'auto', grid: 192, cutBottom: 0 };
+export const SCAN_DEFAULTS = { count: 0, method: 'ai', motion: 'auto', laps: 'auto', direction: 'auto', solver: 'auto', grid: 192, cutBottom: 0, lean: false }; // lean：手機用，影格少一點、小一點
 
 // 已抽好的影格 → 掃描資料（測試時可以跳過影片解碼直接餵影格）
 export async function scanFrames(frames, options, step) {
@@ -1360,10 +1379,10 @@ export async function scanFrames(frames, options, step) {
   let method = opt.method, seg = null;
   const auto = opt.motion === 'auto';
   // 手持影片這一趟只用來找主體在哪，抽約 40 格就夠；之後會從原始解析度逐格重做
-  const every = navigator.gpu && opt.solver !== 'silhouette' && (opt.motion === 'handheld' || (auto && pace?.handheld)) ? Math.max(1, Math.round(frames.length / 40)) : 1;
-  for (const kind of { ai: ['fine', 'fast'], fast: ['fast'] }[method] || []) {
+  const every = navigator.gpu && opt.solver !== 'silhouette' && (opt.motion === 'handheld' || (auto && pace?.handheld)) ? Math.max(1, Math.round(frames.length / (opt.lean ? 24 : 40))) : 1;
+  for (const kind of { ai: ['fine', 'fast'], fast: ['fast'], cpu: ['fast'] }[method] || []) {
     await step(0.12, '載入去背模型');
-    try { seg = await loadSegmenter(kind, (p, m) => step(0.12 + 0.03 * Math.min(1, p), m)); break; } catch (err) {
+    try { seg = await loadSegmenter(kind, (p, m) => step(0.12 + 0.03 * Math.min(1, p), m), method === 'cpu'); break; } catch (err) {
       console.warn(err); // 按了取消的話，下一個 step 會再丟出去
       if (kind === 'fine') warnings.push('精細去背在這台裝置跑不動，已改用快速模型，輪廓會比較粗');
     }
@@ -1379,6 +1398,7 @@ export async function scanFrames(frames, options, step) {
     if (!f.mask) f.mask = seg ? await maskByAI(seg, f) : maskByColor(f);
     f.box = maskBox(f.mask, f.w, f.h);
   }
+  if (seg) await releaseSegmenter(); // 求相機要好一陣子，先把模型的顯示記憶體還回去，裁切主體時再載入
   const med = median(some.map((f) => f.box.area));
   const { w, h } = frames[0];
   if (med < w * h * 0.004) throw new Error('去背找不到主體。請讓主體占畫面大一點，或換一種去背方式');
@@ -1401,7 +1421,7 @@ export async function scanFrames(frames, options, step) {
   if (cal.shaky || (opt.handheld && cal.kind !== 'sfm')) warnings.push(SHAKY);
   if (cal.gap > 50) warnings.push(`有 ${Math.round(cal.gap)}° 沒拍到，那一側沒有資料，轉過去看會是破的`);
   if (cal.kind === 'sfm' && lost > 0) warnings.push(`${lost} 格求不出相機位置，已略過`);
-  return { frames: cal.frames, all: masked, cal, pace, warnings, method, scene, seg };
+  return { frames: cal.frames, all: masked, cal, pace, warnings, method, scene, seg: seg && seg.kind };
 }
 
 // 不走場景路線時，後面每一步都要用到去背，沒去背的影格就不用了
@@ -1478,11 +1498,11 @@ export async function scanVideo(file, options, step) {
   try {
     const frames = await extractFrames(file, opt, (p, m) => step(0.12 * p, m));
     const scan = await scanFrames(frames, opt, step);
-    if (scan.scene) await focusSubject(file, scan, step);
+    if (scan.scene) await focusSubject(file, scan, step, opt.lean ? 512 : 900, opt.method === 'cpu');
     return scan;
   } finally {
-    await segmenter?.session.release();
-    segmenter = null;
+    await releaseSegmenter();
+    dropScratch();
   }
 }
 
@@ -1510,8 +1530,8 @@ const CROPPED = '主體有超出畫面的部分，重建會不完整';
 
 // 以特徵點投票找出主體在 3D 的位置，回到影片從原始解析度裁出它，重新去背。
 // 每格都框同一塊 3D 區域，去背模型看到的構圖一致，結果也比較一致
-async function focusSubject(file, scan, step) {
-  const { cal, seg } = scan, views = viewsOf(scan.frames, cal), seen = views.filter((v) => v.f.mask);
+async function focusSubject(file, scan, step, most, cpu) {
+  const { cal } = scan, views = viewsOf(scan.frames, cal), seen = views.filter((v) => v.f.mask);
   const drop = () => { scan.scene = false; maskedOnly(cal); scan.frames = cal.frames; };
   const score = cal.points.map((X) => vote(X, seen));
   let core = cal.points.filter((_, i) => score[i] > 0.75);
@@ -1533,6 +1553,7 @@ async function focusSubject(file, scan, step) {
   }).filter(Boolean).sort((a, b) => a - b);
   if (reach.length > 5) R = clamp(reach[Math.floor(reach.length * 0.75)], R, R * 1.8);
   Object.assign(scan, { center: c, radius: R });
+  const seg = scan.seg && await loadSegmenter(scan.seg, () => step(0.8, '載入去背模型'), cpu);
   await withVideo(file, async (grab, dur, W, H) => {
     const q = W / scan.frames[0].w;
     const rects = views.map((v) => {
@@ -1542,15 +1563,15 @@ async function focusSubject(file, scan, step) {
     });
     const outside = views.filter((v) => core.filter((X) => !project(v, X)).length > core.length * 0.05).length;
     if (outside > views.length * 0.2) scan.warnings.push(CROPPED);
-    const out = Math.round(clamp(median(rects.map((r) => Math.max(r.sw, r.sh))), 256, 900));
+    const out = Math.round(clamp(median(rects.map((r) => Math.max(r.sw, r.sh))), 256, most));
     const frames = [], cams = [];
     for (let i = 0; i < views.length; i++) {
       await step(0.8 + 0.2 * (i / views.length), `裁切主體 ${i + 1}/${views.length}`);
       const r = rects[i], z = out / Math.max(r.sw, r.sh), w = Math.round(r.sw * z), h = Math.round(r.sh * z);
       const f = { t: scan.frames[i].t, ...(await grab(scan.frames[i].time, 0, { ...r, w, h })) };
       if (seg) {
-        const src = makeCanvas(w, h);
-        src.getContext('2d').putImageData(new ImageData(f.rgba, w, h), 0, 0);
+        const ctx = scratchCtx('frame', w, h), src = ctx.canvas;
+        ctx.putImageData(new ImageData(f.rgba, w, h), 0, 0);
         const all = { x: 0, y: 0, w, h };
         f.mask = paintMask(await segment(seg, src, all), seg.S, all, w, h);
       } else f.mask = maskByColor(f);
@@ -1568,7 +1589,7 @@ async function focusSubject(file, scan, step) {
     if (ok.filter(Boolean).length < ok.length * 0.7 && !cal.shaky) scan.warnings.push(SHAKY); // 主體位置在各格對不起來
     if (ok.filter(Boolean).length < 12) return drop();
     scan.frames = frames.filter((_, i) => ok[i]);
-    scan.cal = { ...cal, cams: cams.filter((_, i) => ok[i]) };
+    scan.cal = { ...cal, frames: scan.frames, cams: cams.filter((_, i) => ok[i]) };
     scan.all = scan.frames;
   });
   if (!scan.scene) return;
