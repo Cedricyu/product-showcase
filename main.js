@@ -587,17 +587,12 @@ let scanInfo = null;      // buildMesh 的結果（三角形數、splat 起始�
 let scanSplat = null;     // { view: SplatView, model: 未裁底的資料, cut: 裁過的, n, psnr }
 let scanCancelled = false;
 
-// 手機記憶體不夠時，瀏覽器會直接重載網頁，什麼訊息都沒有。先記下做到哪，重開時才說得出來
-const LAST = 'scan-last-step';
-const phoneLike = matchMedia('(pointer: coarse)').matches;
-const CPU = 'scan-cpu'; // 去背時被關掉過的裝置，之後預設選 CPU 去背；自己改選別的就取消
-const remember = (text) => { try { if (text) localStorage.setItem(LAST, text); else localStorage.removeItem(LAST); } catch { /* 無痕模式存不了 */ } };
-let scanAt = '';
+let scanAt = ''; // 做到哪一步，失敗時說得出來
 async function scanStep(p, text) {
   if (scanCancelled) throw new Error('已取消');
   scanEl('scanBar').value = p;
   setScanMsg(`${Math.round(p * 100)}%　${text}`);
-  remember(scanAt = text);
+  scanAt = text;
   await new Promise((r) => setTimeout(r, 0)); // 讓畫面更新、按得到取消
 }
 function setScanMsg(text, warn) {
@@ -607,24 +602,21 @@ function setScanMsg(text, warn) {
 const scanOptions = () => ({
   method: scanEl('scanMethod').value, solver: scanEl('scanSolver').value, motion: scanEl('scanMotion').value,
   laps: scanEl('scanLaps').value, direction: scanEl('scanDir').value,
-  count: +scanEl('scanCount').value, cutBottom: +scanEl('scanCut').value, lean: phoneLike,
+  count: +scanEl('scanCount').value, cutBottom: +scanEl('scanCut').value,
 });
 
 async function withScanBusy(fn) {
   if (scanBusy) return;
   scanBusy = true; scanCancelled = false;
-  scanEl('btnScan').disabled = scanEl('btnRecord').disabled = true;
-  // 螢幕一關，手機就會停掉運算。不支援或被拒絕就算了
-  const awake = await navigator.wakeLock?.request('screen').catch(() => null);
+  scanEl('btnScan').disabled = true;
   scanEl('btnScanCancel').style.display = '';
   scanEl('scanBar').style.display = 'block';
   try { await fn(); } catch (err) {
     if (!scanCancelled) console.error(err);
     setScanMsg(scanCancelled ? '已取消掃描' : `⚠ 在「${scanAt}」失敗：${err.message || err}`, !scanCancelled);
   } finally {
-    scanBusy = false; remember('');
-    awake?.release();
-    scanEl('btnScan').disabled = scanEl('btnRecord').disabled = false;
+    scanBusy = false;
+    scanEl('btnScan').disabled = false;
     scanEl('btnScanCancel').style.display = 'none';
     scanEl('scanBar').style.display = 'none';
   }
@@ -689,7 +681,7 @@ function dropSplat() {
 
 async function splatFromScan() {
   const views = viewsOf(scanData.frames, scanData.cal), { scene } = scanData;
-  const res = await trainSplat(views, scene ? scanData.seeds : scanInfo.seeds, +scanEl('scanIters').value, scanStep, !scene, phoneLike);
+  const res = await trainSplat(views, scene ? scanData.seeds : scanInfo.seeds, +scanEl('scanIters').value, scanStep, !scene);
   let model = res;
   if (scene) {
     await scanStep(0.99, '切出主體');
@@ -722,34 +714,12 @@ function runScan(file) {
   });
 }
 
-// 錄影交給手機的相機 App（capture 屬性），錄完按「使用影片」就開始掃描
-for (const [btn, input] of [['btnScan', 'scanInput'], ['btnRecord', 'recordInput']]) {
-  scanEl(btn).addEventListener('click', () => scanEl(input).click());
-  scanEl(input).addEventListener('change', (e) => {
-    const f = e.target.files[0];
-    e.target.value = '';
-    if (f) runScan(f);
-  });
-}
-// 手機記憶體小、網路慢：預設用 5 MB 的去背模型與最短的訓練，其他區塊先收起來
-if (phoneLike) {
-  scanEl('scanMethod').querySelector('[value=ai]').remove(); // 219 MB 的模型手機放不下
-  scanEl('scanMethod').value = 'fast';
-  scanEl('scanIters').value = '3000';
-  scanEl('fileInput').removeAttribute('accept'); // iPhone 認不得 .ply，會把檔案變成不能選
-  for (const d of document.querySelectorAll('#panel details')) d.open = d.id === 'scanSection' || !!d.querySelector('#splatUp');
-}
-window.addEventListener('pagehide', (e) => { if (!e.persisted) remember(''); }); // 自己關掉或重新整理的不算
-try {
-  const last = localStorage.getItem(LAST);
-  scanEl('scanMethod').addEventListener('change', () => localStorage.removeItem(CPU));
-  if (last) {
-    const matting = /去背|裁切主體/.test(last);
-    if (matting) localStorage.setItem(CPU, '1');
-    remember(''); scanEl('scanSection').open = true; setScanMsg(`⚠ 上次掃描到「${last}」時，網頁被瀏覽器關閉重開，通常是記憶體不足。${matting ? '已把去背方式改成 CPU，較慢但省記憶體。' : ''}請先關掉其他分頁和 App，換 20 秒左右的影片再試。`, true);
-  }
-  if (localStorage.getItem(CPU)) scanEl('scanMethod').value = 'cpu';
-} catch { /* 無痕模式 */ }
+scanEl('btnScan').addEventListener('click', () => scanEl('scanInput').click());
+scanEl('scanInput').addEventListener('change', (e) => {
+  const f = e.target.files[0];
+  e.target.value = '';
+  if (f) runScan(f);
+});
 scanEl('btnScanCancel').addEventListener('click', () => { scanCancelled = true; });
 for (const [id, fmt] of [['scanCount', (v) => (+v ? v : '自動')], ['scanCut', (v) => `${Math.round(v * 100)}%`]]) {
   scanEl(id).addEventListener('input', (e) => { scanEl(id + 'V').textContent = fmt(e.target.value); });
@@ -1012,7 +982,6 @@ for (const [id, key] of [['shDense', 'density'], ['shSoft', 'softness']]) bindSl
   for (const [id, name] of themeNames) pick.add(new Option(name, id));
   for (const [id, name] of Object.entries(SURFACES)) byId('standSurface').add(new Option(name, id));
   const say = (text, warn) => { byId('envMsg').textContent = text; byId('envMsg').style.color = warn ? '#e8a13c' : 'var(--dim)'; };
-  const phone = phoneLike;
   // 佈景自帶展示台的造型與材質；換回純色背景時還原成原本的
   let plain = null, job = 0;
   const apply = ({ bg = stand.bg, color, shape, surface, height }) => {
@@ -1028,7 +997,7 @@ for (const [id, key] of [['shDense', 'density'], ['shSoft', 'softness']]) bindSl
       const seed = Math.floor(Math.random() * 1e9), design = designOf(theme, seed);
       say('載入實景素材…');
       try { // 新的載好才換掉舊的
-        const assets = await loadScenery(theme, design, phone ? '1k' : '2k', (n, all) => { if (mine === job) say(`載入實景素材… ${n}/${all}`); });
+        const assets = await loadScenery(theme, design, '2k', (n, all) => { if (mine === job) say(`載入實景素材… ${n}/${all}`); });
         if (mine !== job) return;
         plain ||= { bg: stand.bg, color: '#' + standMat.color.getHexString(), shape: stand.shape, surface: stand.surface, height: stand.height };
         Object.assign(scenery, { theme, seed, design, assets });
@@ -1051,9 +1020,6 @@ for (const [id, key] of [['shDense', 'density'], ['shSoft', 'softness']]) bindSl
   });
   byId('envAmount').addEventListener('change', (e) => { scenery.amount = +e.target.value; buildEnvironment(); });
   bindSlider('envAmount', num1, () => {});
-  if (phone) { // 手機少放一些
-    byId('envAmount').value = scenery.amount = 0.6; byId('envAmountV').textContent = '0.6';
-  }
   byId('standSize').addEventListener('change', () => { if (scenery.theme) buildEnvironment(); });
 }
 for (const [id, fn] of Object.entries({

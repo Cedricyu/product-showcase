@@ -11,8 +11,7 @@ export const canTrain = () => !!navigator.gpu;
 
 // views = scan.js 的相機；seeds = [{ X, rgb }]（掃描網格的表面點）
 // masked = false：連背景一起訓練，之後再用 cutSubject 切出主體
-// lean：手機用，顆數減半、顯示記憶體用量小很多
-export async function trainSplat(views, seeds, iters, step, masked = true, lean = false) {
+export async function trainSplat(views, seeds, iters, step, masked = true) {
   await step(0, '載入 splat 訓練器');
   const lib = await import(/* @vite-ignore */ LIB);
   const canvasOf = (w, h, fill) => {
@@ -35,8 +34,8 @@ export async function trainSplat(views, seeds, iters, step, masked = true, lean 
     const R = [...v.r, ...v.u.map((a) => -a), ...v.n];
     return { imgIdx: i, R, t: [0, 3, 6].map((k) => -(R[k] * v.p[0] + R[k + 1] * v.p[1] + R[k + 2] * v.p[2])), f: v.focal, cx: v.cx, cy: v.cy };
   });
-  const s = lib.createSession({ maxIters: iters, initTarget: lean ? 25000 : 50000, holdout: null, excludeBlurry: false, lowMem: true,
-    trainer: { shDeg: 0, ...(lean ? { entriesCap: 4e6 } : {}) }, ...(lean ? { gpuChunkMs: 120 } : {}), maxViewW: Math.max(...views.map((v) => v.w)), maxViewH: Math.max(...views.map((v) => v.h)) });
+  const s = lib.createSession({ maxIters: iters, initTarget: 50000, holdout: null, excludeBlurry: false, lowMem: true,
+    trainer: { shDeg: 0 }, maxViewW: Math.max(...views.map((v) => v.w)), maxViewH: Math.max(...views.map((v) => v.h)) });
   let psnr = 0, lost = null;
   s.on('metrics', (e) => { if (e.psnrTrain) psnr = e.psnrTrain; });
   s.on('log', (m) => { if (/lost|frame loop:/i.test(m)) lost = m; console.debug('[splat]', m); });
