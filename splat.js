@@ -440,7 +440,7 @@ export class SplatView {
     this.seed = { value: 0 };
     this.heavy = n > 200000; // 太多顆時改由替身網格投影，否則每盞燈每格都要重畫一次全部
     const depth = (defines) => new THREE.ShaderMaterial({ defines: { SHADOW: 1, ...defines }, uniforms: { tex: { value: this.tex }, size: { value: new THREE.Vector2(1024, 1024) }, seed: this.seed }, vertexShader: VS, fragmentShader: SHADOW_FS });
-    this.caster = new THREE.Mesh(dg, new THREE.ShaderMaterial({ vertexShader: 'void main() { gl_Position = vec4(0.0, 0.0, 2.0, 1.0); }', fragmentShader: 'void main() { discard; }', shadowSide: THREE.DoubleSide }));
+    this.caster = new THREE.Mesh(dg, new THREE.ShaderMaterial({ vertexShader: 'void main() { gl_Position = vec4(0.0, 0.0, 2.0, 1.0); }', fragmentShader: 'void main() { gl_FragColor = vec4(0.0); discard; }', shadowSide: THREE.DoubleSide }));
     Object.assign(this.caster, { castShadow: true, frustumCulled: false, matrixAutoUpdate: false, customDepthMaterial: depth({}), customDistanceMaterial: depth({ POINT: 1 }) });
     // 底部高度：不透明度加權的最低 0.5%，不受零星的碎片影響
     const low = Array.from({ length: n }, (_, i) => { const b = i * STRIDE; return [data[b + 1] - Math.sqrt(t[i * 12 + 7]), sig(data[b + 14])]; }).sort((p, q) => p[0] - q[0]);

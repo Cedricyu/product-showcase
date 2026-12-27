@@ -33,15 +33,33 @@ function makeCanvas(w, h) {
 }
 
 // ---------- 抽幀 ----------
-function once(target, ok, ms = 20000) {
+// 等事件。只計算頁面看得到的時間：手機鎖螢幕、切到別的 App 時瀏覽器會停止解碼。逾時回傳 false
+function once(target, ok, ms) {
   return new Promise((resolve, reject) => {
-    const done = (fn, v) => { clearTimeout(t); target.removeEventListener(ok, good); target.removeEventListener('error', bad); fn(v); };
-    const good = () => done(resolve);
+    let left = ms;
+    const done = (fn, v) => { clearInterval(t); target.removeEventListener(ok, good); target.removeEventListener('error', bad); fn(v); };
+    const good = () => done(resolve, true);
     const bad = () => done(reject, new Error('瀏覽器無法解碼這支影片，請改用 H.264 的 MP4 或 WebM'));
-    const t = setTimeout(() => done(reject, new Error('讀取影片逾時')), ms);
+    const t = setInterval(() => { if (!document.hidden && (left -= 250) <= 0) done(resolve, false); }, 250);
     target.addEventListener(ok, good);
     target.addEventListener('error', bad);
   });
+}
+
+// 播一下就停：iOS 不會預先載入影片，播過才開始解碼。省電模式會拒絕播放，照樣往下試
+async function nudge(video) {
+  await Promise.race([video.play().catch(() => {}), new Promise((r) => setTimeout(r, 3000))]);
+  video.pause();
+}
+
+async function seek(video, t) {
+  for (let i = 0; i < 3; i++) {
+    const seeked = once(video, 'seeked', 15000);
+    video.currentTime = Math.max(0.001, t + i * 0.01);
+    if (await seeked) return;
+    await nudge(video); // 解碼卡住，推一下再試
+  }
+  throw new Error(`影片讀到第 ${t.toFixed(1)} 秒時逾時，請換短一點或 1080p 的影片再試`);
 }
 
 // 開影片，把 use(取格函式, 長度) 跑完後釋放。取格函式：grab(時間, 長邊上限) → { w, h, rgba }
@@ -49,15 +67,15 @@ async function withVideo(file, use) {
   const url = URL.createObjectURL(file);
   const video = document.createElement('video');
   video.muted = true; video.playsInline = true; video.preload = 'auto';
+  video.style.cssText = 'position:fixed;left:0;top:0;width:2px;height:2px;opacity:0.01;pointer-events:none'; // 不在頁面上的影片，手機可能不解碼
+  document.body.append(video);
   try {
-    const ready = once(video, 'loadeddata');
+    const ready = once(video, 'loadedmetadata', 60000);
     video.src = url;
-    await ready;
-    if (!isFinite(video.duration)) { // MediaRecorder 錄的 WebM 沒寫長度，跳到最後面才會算出來
-      const seeked = once(video, 'seeked');
-      video.currentTime = 1e7;
-      await seeked;
-    }
+    video.load();
+    if (!(await ready)) throw new Error('影片打不開（等了 60 秒）。影片若還在 iCloud 上，請先下載到手機再選');
+    await nudge(video);
+    if (!isFinite(video.duration)) await seek(video, 1e7); // MediaRecorder 錄的 WebM 沒寫長度，跳到最後面才會算出來
     const dur = isFinite(video.duration) ? video.duration : video.currentTime;
     if (!(dur > 0.5)) throw new Error('影片太短');
     const canvases = {};
@@ -65,9 +83,7 @@ async function withVideo(file, use) {
     const grab = async (t, max, rect) => {
       if (rect) {
         const ctx = makeCanvas(rect.w, rect.h).getContext('2d', { willReadFrequently: true });
-        const seeked = once(video, 'seeked');
-        video.currentTime = Math.max(0.001, t);
-        await seeked;
+        await seek(video, t);
         ctx.imageSmoothingQuality = 'high';
         ctx.drawImage(video, rect.x, rect.y, rect.sw, rect.sh, 0, 0, rect.w, rect.h);
         return { w: rect.w, h: rect.h, rgba: ctx.getImageData(0, 0, rect.w, rect.h).data };
@@ -75,9 +91,7 @@ async function withVideo(file, use) {
       const s = Math.min(1, max / Math.max(video.videoWidth, video.videoHeight));
       const w = Math.round(video.videoWidth * s), h = Math.round(video.videoHeight * s);
       const ctx = canvases[max] || (canvases[max] = makeCanvas(w, h).getContext('2d', { willReadFrequently: true }));
-      const seeked = once(video, 'seeked');
-      video.currentTime = Math.max(0.001, t);
-      await seeked;
+      await seek(video, t);
       ctx.drawImage(video, 0, 0, w, h);
       return { w, h, rgba: ctx.getImageData(0, 0, w, h).data };
     };
@@ -85,6 +99,7 @@ async function withVideo(file, use) {
   } finally {
     video.removeAttribute('src');
     video.load();
+    video.remove();
     URL.revokeObjectURL(url);
   }
 }
