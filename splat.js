@@ -12,7 +12,7 @@ export const canTrain = () => !!navigator.gpu;
 // views = scan.js 的相機；seeds = [{ X, rgb }]（掃描網格的表面點）
 // masked = false：連背景一起訓練，之後再用 cutSubject 切出主體
 export async function trainSplat(views, seeds, iters, step, masked = true) {
-  await step(0, '載入 splat 訓練器');
+  await step(0, 'Loading splat trainer');
   const lib = await import(/* @vite-ignore */ LIB);
   const canvasOf = (w, h, fill) => {
     const c = document.createElement('canvas');
@@ -47,8 +47,8 @@ export async function trainSplat(views, seeds, iters, step, masked = true) {
     const t0 = performance.now();
     while (s.training) {
       const it = s.trainer.iter, sec = (performance.now() - t0) / 1000;
-      const eta = it > 200 ? `，約剩 ${Math.ceil((sec * (iters - it)) / it)} 秒` : '';
-      await step(it / iters, `訓練 splat ${it}/${iters}${eta}`);
+      const eta = it > 200 ? `, about ${Math.ceil((sec * (iters - it)) / it)} s left` : '';
+      await step(it / iters, `Training splats ${it}/${iters}${eta}`);
       await wait(150);
       if (lost) throw new Error(lost);
     }
@@ -88,7 +88,7 @@ export function readSplat(name, buf) {
   };
   let up = null;
   if (/\.splat$/i.test(name)) { // 每顆 32 bytes：位置、尺寸（float）、RGBA、四元數（byte）
-    if (!buf.byteLength || buf.byteLength % 32) throw new Error('這個 .splat 檔的大小不對，可能沒有下載完整');
+    if (!buf.byteLength || buf.byteLength % 32) throw new Error('This .splat file has an invalid size. The download may be incomplete');
     const f = new Float32Array(buf), u = new Uint8Array(buf), q = (v) => (v - 128) / 128, ln = (v) => Math.log(Math.max(v, 1e-9));
     for (let i = 0; i < buf.byteLength / 32; i++) {
       const o = i * 8, b = i * 32;
@@ -97,26 +97,26 @@ export function readSplat(name, buf) {
     }
   } else {
     const text = new TextDecoder('latin1').decode(new Uint8Array(buf, 0, Math.min(buf.byteLength, 65536))), m = /end_header\r?\n/.exec(text);
-    if (!text.startsWith('ply') || !m) throw new Error('這不是有效的 PLY 檔');
+    if (!text.startsWith('ply') || !m) throw new Error('This is not a valid PLY file');
     const head = text.slice(0, m.index);
-    if (!/format binary_little_endian/.test(head)) throw new Error('只支援二進位（binary little endian）的 PLY');
-    if (/element chunk/.test(head)) throw new Error('這是壓縮過的 PLY，請先匯出成標準 3DGS PLY');
+    if (!/format binary_little_endian/.test(head)) throw new Error('Only binary (little endian) PLY files are supported');
+    if (/element chunk/.test(head)) throw new Error('This is a compressed PLY. Export it as a standard 3DGS PLY first');
     if (/comment up \+y/.test(head)) up = 'y';
     const SIZE = { char: 1, uchar: 1, int8: 1, uint8: 1, short: 2, ushort: 2, int16: 2, uint16: 2, int: 4, uint: 4, int32: 4, uint32: 4, float: 4, float32: 4, double: 8, float64: 8 };
     const el = /element vertex (\d+)([\s\S]*?)(?=\nelement |$)/.exec(head), at = {};
-    if (!el || head.indexOf('element ') !== el.index) throw new Error('看不懂這個 PLY 的欄位');
+    if (!el || head.indexOf('element ') !== el.index) throw new Error('The fields in this PLY are not recognized');
     let size = 0;
-    for (const [, type, key] of el[2].matchAll(/property (\w+) (\w+)/g)) { if (!SIZE[type]) throw new Error('看不懂這個 PLY 的欄位'); at[key] = [size, type]; size += SIZE[type]; }
+    for (const [, type, key] of el[2].matchAll(/property (\w+) (\w+)/g)) { if (!SIZE[type]) throw new Error('The fields in this PLY are not recognized'); at[key] = [size, type]; size += SIZE[type]; }
     const need = PLY_FIELDS.filter((k) => !k.startsWith('n'));
-    if (need.some((k) => !at[k] || !/^float(32)?$/.test(at[k][1]))) throw new Error('這個 PLY 不是 Gaussian splat（可能是點雲或一般網格）');
+    if (need.some((k) => !at[k] || !/^float(32)?$/.test(at[k][1]))) throw new Error('This PLY is not a Gaussian splat (it may be a point cloud or a mesh)');
     const n = +el[1], start = m.index + m[0].length, dv = new DataView(buf);
-    if (buf.byteLength < start + n * size) throw new Error('PLY 檔不完整，可能沒有下載完');
+    if (buf.byteLength < start + n * size) throw new Error('The PLY file is incomplete. The download may have been cut off');
     for (let i = 0; i < n; i++) {
       const [x, y, z, r, g, b, a, s0, s1, s2, w, i1, j1, k1] = need.map((k) => dv.getFloat32(start + i * size + at[k][0], true));
       add(x, y, z, s0, s1, s2, w, i1, j1, k1, logit(0.5 + SH0 * r), logit(0.5 + SH0 * g), logit(0.5 + SH0 * b), a);
     }
   }
-  if (rows.length < 50) throw new Error('檔案裡沒有看得見的 splat');
+  if (rows.length < 50) throw new Error('The file has no visible splats');
   const data = new Float32Array(rows.length * STRIDE);
   rows.forEach((r, i) => data.set(r, i * STRIDE));
   return { data, n: rows.length, up };

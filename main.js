@@ -182,7 +182,7 @@ const lights = [];
 let lightSeq = 0;
 let selected = null;
 
-const TYPE_NAME = { softbox: '柔光箱', spot: '聚光燈', point: '點光源' };
+const TYPE_NAME = { softbox: 'Softbox', spot: 'Spot', point: 'Point' };
 
 // ---------- 燈光位置圖示與拖曳（獨立覆蓋層） ----------
 const overlayScene = new THREE.Scene();
@@ -427,7 +427,7 @@ function refreshLightUI() {
     name.textContent = `${TYPE_NAME[def.type]} ${def.id}`;
     const del = document.createElement('button');
     del.className = 'danger';
-    del.textContent = '刪除';
+    del.textContent = 'Delete';
     del.addEventListener('click', (e) => { e.stopPropagation(); removeLight(def); });
     item.append(chk, name, del);
     item.addEventListener('click', () => selectLight(def));
@@ -467,25 +467,25 @@ function renderParams() {
   paramsEl.innerHTML = '';
   const def = selected;
   if (!def) {
-    paramsEl.innerHTML = '<div class="hint">還沒有燈——按上面的按鈕新增一盞。</div>';
+    paramsEl.innerHTML = '<div class="hint">No lights yet. Add one with the buttons above.</div>';
     return;
   }
   const upd = (fn) => (v) => { fn(v); applyLight(def); studio.syncLights(lights); };
 
-  paramsEl.appendChild(sliderRow('水平角度', -180, 180, 1, def.azimuth, deg, upd(v => def.azimuth = v)));
-  paramsEl.appendChild(sliderRow('仰角', -5, 89, 1, def.elevation, deg, upd(v => def.elevation = v)));
-  paramsEl.appendChild(sliderRow('距離', 0.3, 8, 0.05, def.distance, num2, upd(v => def.distance = v)));
+  paramsEl.appendChild(sliderRow('Azimuth', -180, 180, 1, def.azimuth, deg, upd(v => def.azimuth = v)));
+  paramsEl.appendChild(sliderRow('Elevation', -5, 89, 1, def.elevation, deg, upd(v => def.elevation = v)));
+  paramsEl.appendChild(sliderRow('Distance', 0.3, 8, 0.05, def.distance, num2, upd(v => def.distance = v)));
 
   const maxI = def.type === 'softbox' ? 30 : def.type === 'spot' ? 300 : 100;
-  paramsEl.appendChild(sliderRow('強度', 0, maxI, maxI / 200, def.intensity, num1, upd(v => def.intensity = v)));
-  paramsEl.appendChild(sliderRow('色溫', 2000, 10000, 50, def.kelvin, kfmt, upd(v => def.kelvin = v)));
+  paramsEl.appendChild(sliderRow('Intensity', 0, maxI, maxI / 200, def.intensity, num1, upd(v => def.intensity = v)));
+  paramsEl.appendChild(sliderRow('Color temp', 2000, 10000, 50, def.kelvin, kfmt, upd(v => def.kelvin = v)));
 
   if (def.type === 'softbox') {
-    paramsEl.appendChild(sliderRow('寬度', 0.1, 3, 0.05, def.width, num2, upd(v => def.width = v)));
-    paramsEl.appendChild(sliderRow('高度', 0.1, 3, 0.05, def.height, num2, upd(v => def.height = v)));
+    paramsEl.appendChild(sliderRow('Width', 0.1, 3, 0.05, def.width, num2, upd(v => def.width = v)));
+    paramsEl.appendChild(sliderRow('Height', 0.1, 3, 0.05, def.height, num2, upd(v => def.height = v)));
   } else if (def.type === 'spot') {
-    paramsEl.appendChild(sliderRow('光束角度', 5, 60, 1, def.angle, deg, upd(v => def.angle = v)));
-    paramsEl.appendChild(sliderRow('柔邊', 0, 1, 0.05, def.penumbra, num2, upd(v => def.penumbra = v)));
+    paramsEl.appendChild(sliderRow('Beam angle', 5, 60, 1, def.angle, deg, upd(v => def.angle = v)));
+    paramsEl.appendChild(sliderRow('Soft edge', 0, 1, 0.05, def.penumbra, num2, upd(v => def.penumbra = v)));
   }
 }
 
@@ -509,16 +509,16 @@ let loadedSplat = null; // 檔案裡的原始資料，改朝上方向時重用
 
 function loadFiles(fileList) {
   const files = [...fileList], video = files.find(isVideoFile), file = files.find((f) => /\.(ply|splat)$/i.test(f.name));
-  if (scanBusy) { setLoadMsg('⚠ 掃描進行中，請等它完成或先取消。', true); return; }
+  if (scanBusy) { setLoadMsg('⚠ A scan is running. Wait for it to finish or cancel it first.', true); return; }
   if (video) { runScan(video); return; }
-  if (!file) { setLoadMsg('⚠ 只支援 .ply／.splat（Gaussian splat）與影片檔。', true); return; }
+  if (!file) { setLoadMsg('⚠ Only .ply / .splat (Gaussian splat) and video files are supported.', true); return; }
   showLoading(true);
   return file.arrayBuffer().then((buf) => {
     const model = readSplat(file.name, buf);
     return placeSplat(model, model.up || '-y');
   }).catch((err) => {
     console.error(err);
-    setLoadMsg('⚠ 載入失敗：' + (err.message || err), true);
+    setLoadMsg('⚠ Could not load: ' + (err.message || err), true);
   }).finally(() => showLoading(false));
 }
 
@@ -542,7 +542,7 @@ async function placeSplat(raw, up, cut = 0) {
   setProduct(scanRoot);
   showSplat();
   scanEl('btnSplat').disabled = true;
-  setLoadMsg(`已載入：${model.n.toLocaleString()} 顆 splat`, false);
+  setLoadMsg(`Loaded ${model.n.toLocaleString()} splats`, false);
 }
 function replaceSplat() {
   if (!loadedSplat || scanBusy) return;
@@ -589,9 +589,9 @@ let scanCancelled = false;
 
 let scanAt = ''; // 做到哪一步，失敗時說得出來
 async function scanStep(p, text) {
-  if (scanCancelled) throw new Error('已取消');
+  if (scanCancelled) throw new Error('Cancelled');
   scanEl('scanBar').value = p;
-  setScanMsg(`${Math.round(p * 100)}%　${text}`);
+  setScanMsg(`${Math.round(p * 100)}%  ${text}`);
   scanAt = text;
   await new Promise((r) => setTimeout(r, 0)); // 讓畫面更新、按得到取消
 }
@@ -613,7 +613,7 @@ async function withScanBusy(fn) {
   scanEl('scanBar').style.display = 'block';
   try { await fn(); } catch (err) {
     if (!scanCancelled) console.error(err);
-    setScanMsg(scanCancelled ? '已取消掃描' : `⚠ 在「${scanAt}」失敗：${err.message || err}`, !scanCancelled);
+    setScanMsg(scanCancelled ? 'Scan cancelled' : `⚠ Failed at “${scanAt}”: ${err.message || err}`, !scanCancelled);
   } finally {
     scanBusy = false;
     scanEl('btnScan').disabled = false;
@@ -635,7 +635,7 @@ async function meshFromScan() {
 
 // 有 splat 時網格仍在場景裡，只是不畫出來：splat 打光用的法線靠它。沒有 WebGPU 時才直接顯示網格
 function showSplat() {
-  const mesh = scanRoot && scanRoot.getObjectByName('3D 掃描');
+  const mesh = scanRoot && scanRoot.getObjectByName('3D scan');
   if (!mesh || scanRoot.parent !== productGroup) return;
   const on = !!scanSplat;
   if (scanSplat) {
@@ -658,10 +658,10 @@ function showScan() {
   showSplat();
   scanEl('btnSplat').disabled = !canTrain();
   const { cal, frames, pace, warnings } = scanData;
-  setScanMsg([`完成：${frames.length} 個視角`,
-    `${cal.handheld ? '手持繞拍' : '轉盤'}　${cal.kind === 'sfm' ? '特徵點求解' : '輪廓求解'}　仰角 ${cal.g.e.toFixed(0)}°　${cal.trusted ? `重投影誤差 ${cal.rms.toFixed(2)}` : `輪廓誤差 ${cal.loss.toFixed(1)}`} px`,
-    ...(pace && pace.uneven && cal.kind !== 'sfm' ? ['轉速不平均，已用光流改取轉角等距的影格'] : []),
-    ...(scanSplat ? [`Splat ${scanSplat.n.toLocaleString()} 顆　PSNR ${scanSplat.psnr.toFixed(1)} dB`] : []),
+  setScanMsg([`Done: ${frames.length} views`,
+    `${cal.handheld ? 'Handheld' : 'Turntable'} · ${cal.kind === 'sfm' ? 'feature solver' : 'silhouette solver'} · elevation ${cal.g.e.toFixed(0)}° · ${cal.trusted ? `reprojection error ${cal.rms.toFixed(2)}` : `silhouette error ${cal.loss.toFixed(1)}`} px`,
+    ...(pace && pace.uneven && cal.kind !== 'sfm' ? ['Uneven rotation speed: frames were re-sampled evenly by angle using optical flow'] : []),
+    ...(scanSplat ? [`${scanSplat.n.toLocaleString()} splats · PSNR ${scanSplat.psnr.toFixed(1)} dB`] : []),
     ...warnings.map((w) => '⚠ ' + w)].join('\n'), warnings.length > 0);
 }
 
@@ -684,9 +684,9 @@ async function splatFromScan() {
   const res = await trainSplat(views, scene ? scanData.seeds : scanInfo.seeds, +scanEl('scanIters').value, scanStep, !scene);
   let model = res;
   if (scene) {
-    await scanStep(0.99, '切出主體');
+    await scanStep(0.99, 'Isolating the subject');
     model = cutSubject(res, scanData.votes || (scanData.votes = views.map((v) => ({ ...v }))), vote, scanData.center, scanData.radius);
-    if (model.n < 200) throw new Error('切不出主體，請檢查去背預覽');
+    if (model.n < 200) throw new Error('Could not isolate the subject. Check the cutout preview');
     scanData.base = baseHeight(model);
     model = cutBelow(model, scanData.base);
     scanData.box = modelBox(model);
@@ -721,7 +721,7 @@ scanEl('scanInput').addEventListener('change', (e) => {
   if (f) runScan(f);
 });
 scanEl('btnScanCancel').addEventListener('click', () => { scanCancelled = true; });
-for (const [id, fmt] of [['scanCount', (v) => (+v ? v : '自動')], ['scanCut', (v) => `${Math.round(v * 100)}%`]]) {
+for (const [id, fmt] of [['scanCount', (v) => (+v ? v : 'Auto')], ['scanCut', (v) => `${Math.round(v * 100)}%`]]) {
   scanEl(id).addEventListener('input', (e) => { scanEl(id + 'V').textContent = fmt(e.target.value); });
 }
 scanEl('scanCut').addEventListener('change', () => { if (scanData) withScanBusy(meshFromScan); else replaceSplat(); });
@@ -732,7 +732,7 @@ scanEl('scanRelight').addEventListener('input', (e) => {
   invalidate();
 });
 scanEl('btnSplatSave').addEventListener('click', () => downloadBlob(toPly(scanSplat.cut), `scan-${stamp()}.ply`));
-if (!canTrain()) scanEl('splatNote').textContent = '⚠ 這個瀏覽器沒有 WebGPU，無法訓練 splat，掃描結果會比較粗糙。';
+if (!canTrain()) scanEl('splatNote').textContent = '⚠ This browser has no WebGPU, so splats cannot be trained and scans will look rougher.';
 
 // ---------- 材質編輯 ----------
 // 只在直接顯示網格時有用（沒有 WebGPU、無法訓練 splat）。掃描表面是 MeshStandardMaterial，
@@ -741,8 +741,8 @@ const MAT_NUM_KEYS = ['metalness', 'roughness', 'transmission', 'ior', 'thicknes
   'clearcoat', 'clearcoatRoughness', 'sheen', 'sheenRoughness', 'iridescence', 'specularIntensity',
   'emissiveIntensity', 'opacity'];
 const MAT_COLOR_KEYS = ['color', 'emissive', 'sheenColor', 'attenuationColor', 'specularColor'];
-const MAT_MAP_KEYS = { map: '顏色貼圖', normalMap: '法線貼圖', roughnessMap: '粗糙度貼圖',
-  metalnessMap: '金屬度貼圖', emissiveMap: '自發光貼圖', aoMap: 'AO 貼圖' };
+const MAT_MAP_KEYS = { map: 'Color map', normalMap: 'Normal map', roughnessMap: 'Roughness map',
+  metalnessMap: 'Metalness map', emissiveMap: 'Emissive map', aoMap: 'AO map' };
 
 function toPhysical(src) {
   if (!src || src.isMeshPhysicalMaterial || !src.isMeshStandardMaterial) return src;
@@ -780,15 +780,15 @@ function upgradeMaterials(root) {
 const markMaterialsDirty = invalidate;
 
 const MAT_PRESETS = {
-  '拋光金屬': { metalness: 1, roughness: 0.06, transmission: 0, clearcoat: 0, sheen: 0 },
-  '霧面金屬': { metalness: 1, roughness: 0.4, transmission: 0, clearcoat: 0, sheen: 0 },
-  '亮面塑膠': { metalness: 0, roughness: 0.15, transmission: 0, clearcoat: 0.3, clearcoatRoughness: 0.05, sheen: 0 },
-  '霧面塑膠': { metalness: 0, roughness: 0.6, transmission: 0, clearcoat: 0, sheen: 0 },
-  '陶瓷': { metalness: 0, roughness: 0.25, transmission: 0, clearcoat: 1, clearcoatRoughness: 0.03, sheen: 0 },
-  '橡膠': { metalness: 0, roughness: 0.92, transmission: 0, clearcoat: 0, sheen: 0 },
-  '透明玻璃': { metalness: 0, roughness: 0, transmission: 1, ior: 1.5, thickness: 0.05, clearcoat: 0, sheen: 0, opacity: 1 },
-  '霧面玻璃': { metalness: 0, roughness: 0.35, transmission: 1, ior: 1.5, thickness: 0.05, clearcoat: 0, sheen: 0, opacity: 1 },
-  '絨布': { metalness: 0, roughness: 0.85, transmission: 0, clearcoat: 0, sheen: 1, sheenRoughness: 0.5 },
+  'Polished metal': { metalness: 1, roughness: 0.06, transmission: 0, clearcoat: 0, sheen: 0 },
+  'Matte metal': { metalness: 1, roughness: 0.4, transmission: 0, clearcoat: 0, sheen: 0 },
+  'Glossy plastic': { metalness: 0, roughness: 0.15, transmission: 0, clearcoat: 0.3, clearcoatRoughness: 0.05, sheen: 0 },
+  'Matte plastic': { metalness: 0, roughness: 0.6, transmission: 0, clearcoat: 0, sheen: 0 },
+  'Ceramic': { metalness: 0, roughness: 0.25, transmission: 0, clearcoat: 1, clearcoatRoughness: 0.03, sheen: 0 },
+  'Rubber': { metalness: 0, roughness: 0.92, transmission: 0, clearcoat: 0, sheen: 0 },
+  'Clear glass': { metalness: 0, roughness: 0, transmission: 1, ior: 1.5, thickness: 0.05, clearcoat: 0, sheen: 0, opacity: 1 },
+  'Frosted glass': { metalness: 0, roughness: 0.35, transmission: 1, ior: 1.5, thickness: 0.05, clearcoat: 0, sheen: 0, opacity: 1 },
+  'Velvet': { metalness: 0, roughness: 0.85, transmission: 0, clearcoat: 0, sheen: 1, sheenRoughness: 0.5 },
 };
 
 const matSelect = document.getElementById('matSelect');
@@ -809,7 +809,7 @@ function refreshMaterialUI() {
   matList.forEach((m, i) => {
     const opt = document.createElement('option');
     opt.value = i;
-    opt.textContent = `${m.name || `材質 ${i + 1}`}（${counts.get(m)} 個網格）`;
+    opt.textContent = `${m.name || `Material ${i + 1}`} (${counts.get(m)} mesh${counts.get(m) === 1 ? '' : 'es'})`;
     matSelect.appendChild(opt);
   });
   if (!matList.includes(selectedMat)) selectedMat = matList[0] || null;
@@ -869,7 +869,7 @@ function renderMaterialParams() {
   matParamsEl.innerHTML = '';
   const m = selectedMat;
   if (!m) {
-    matParamsEl.innerHTML = '<div class="hint">目前的商品沒有可編輯的材質。</div>';
+    matParamsEl.innerHTML = '<div class="hint">This product has no editable material.</div>';
     return;
   }
   const el = (node) => matParamsEl.appendChild(node);
@@ -893,45 +893,45 @@ function renderMaterialParams() {
   }
   el(presets);
 
-  el(subhead('基本'));
-  el(colorRow('基底顏色', m.color, col('color')));
-  el(sliderRow('金屬度', 0, 1, 0.01, m.metalness, num2, num('metalness')));
-  el(sliderRow('粗糙度', 0, 1, 0.01, m.roughness, num2, num('roughness')));
-  el(sliderRow('高光強度', 0, 1, 0.01, m.specularIntensity, num2, num('specularIntensity')));
-  el(sliderRow('不透明度', 0, 1, 0.01, m.opacity, num2, num('opacity', (v) => {
+  el(subhead('Basic'));
+  el(colorRow('Base color', m.color, col('color')));
+  el(sliderRow('Metalness', 0, 1, 0.01, m.metalness, num2, num('metalness')));
+  el(sliderRow('Roughness', 0, 1, 0.01, m.roughness, num2, num('roughness')));
+  el(sliderRow('Specular', 0, 1, 0.01, m.specularIntensity, num2, num('specularIntensity')));
+  el(sliderRow('Opacity', 0, 1, 0.01, m.opacity, num2, num('opacity', (v) => {
     const t = v < 1;
     if (m.transparent !== t) { m.transparent = t; m.needsUpdate = true; }
   })));
 
-  el(subhead('透明與折射'));
-  el(sliderRow('穿透', 0, 1, 0.01, m.transmission, num2, num('transmission')));
-  el(sliderRow('折射率 IOR', 1, 2.5, 0.01, m.ior, num2, num('ior')));
-  el(sliderRow('厚度', 0, 1, 0.005, m.thickness, num3, num('thickness')));
-  el(colorRow('吸收顏色', m.attenuationColor, col('attenuationColor')));
+  el(subhead('Transparency & refraction'));
+  el(sliderRow('Transmission', 0, 1, 0.01, m.transmission, num2, num('transmission')));
+  el(sliderRow('IOR', 1, 2.5, 0.01, m.ior, num2, num('ior')));
+  el(sliderRow('Thickness', 0, 1, 0.005, m.thickness, num3, num('thickness')));
+  el(colorRow('Absorption color', m.attenuationColor, col('attenuationColor')));
   // 吸收距離：滑到最右 = 不吸收（Infinity）
   const ADMAX = 5;
   const adVal = isFinite(m.attenuationDistance) ? m.attenuationDistance : ADMAX;
-  el(sliderRow('吸收距離', 0.01, ADMAX, 0.01, adVal, (v) => (v >= ADMAX ? '∞' : num2(v)),
+  el(sliderRow('Absorption dist.', 0.01, ADMAX, 0.01, adVal, (v) => (v >= ADMAX ? '∞' : num2(v)),
     num('attenuationDistance', (v) => { if (v >= ADMAX) m.attenuationDistance = Infinity; })));
 
-  el(subhead('塗層與絨面'));
-  el(sliderRow('清漆層', 0, 1, 0.01, m.clearcoat, num2, num('clearcoat')));
-  el(sliderRow('清漆粗糙度', 0, 1, 0.01, m.clearcoatRoughness, num2, num('clearcoatRoughness')));
-  el(sliderRow('絨面', 0, 1, 0.01, m.sheen, num2, num('sheen')));
-  el(sliderRow('絨面粗糙度', 0, 1, 0.01, m.sheenRoughness, num2, num('sheenRoughness')));
-  el(colorRow('絨面顏色', m.sheenColor, col('sheenColor')));
-  el(sliderRow('薄膜虹彩', 0, 1, 0.01, m.iridescence, num2, num('iridescence')));
+  el(subhead('Coating & sheen'));
+  el(sliderRow('Clearcoat', 0, 1, 0.01, m.clearcoat, num2, num('clearcoat')));
+  el(sliderRow('Coat roughness', 0, 1, 0.01, m.clearcoatRoughness, num2, num('clearcoatRoughness')));
+  el(sliderRow('Sheen', 0, 1, 0.01, m.sheen, num2, num('sheen')));
+  el(sliderRow('Sheen roughness', 0, 1, 0.01, m.sheenRoughness, num2, num('sheenRoughness')));
+  el(colorRow('Sheen color', m.sheenColor, col('sheenColor')));
+  el(sliderRow('Iridescence', 0, 1, 0.01, m.iridescence, num2, num('iridescence')));
 
-  el(subhead('自發光'));
-  el(colorRow('發光顏色', m.emissive, col('emissive')));
-  el(sliderRow('發光強度', 0, 20, 0.1, m.emissiveIntensity, num1, num('emissiveIntensity')));
+  el(subhead('Emission'));
+  el(colorRow('Emissive color', m.emissive, col('emissive')));
+  el(sliderRow('Emissive power', 0, 20, 0.1, m.emissiveIntensity, num1, num('emissiveIntensity')));
 
   const orig = m.userData.__orig;
   const mapKeys = orig ? Object.keys(orig.maps) : [];
   if (mapKeys.length) {
-    el(subhead('貼圖'));
+    el(subhead('Textures'));
     for (const k of mapKeys) {
-      el(checkRow(MAT_MAP_KEYS[k], '使用', !!m[k], (on) => {
+      el(checkRow(MAT_MAP_KEYS[k], 'Use', !!m[k], (on) => {
         m[k] = on ? orig.maps[k] : null;
         m.needsUpdate = true; // 光柵化要重編 shader（USE_MAP 等 define）
         markMaterialsDirty();
@@ -942,7 +942,7 @@ function renderMaterialParams() {
   const btns = document.createElement('div');
   btns.className = 'btnrow';
   const reset = document.createElement('button');
-  reset.textContent = '還原此材質';
+  reset.textContent = 'Reset this material';
   reset.disabled = !orig;
   reset.addEventListener('click', () => {
     for (const [k, v] of Object.entries(orig.num)) m[k] = v;
@@ -960,7 +960,7 @@ function renderMaterialParams() {
 // ---------- 環境 / 渲染 UI ----------
 function surfaceChanged() {
   document.getElementById('rowSurface').style.display = ['wood', 'none'].includes(stand.shape) ? 'none' : '';
-  applySurface().catch((err) => { console.error(err); setLoadMsg('⚠ 展示台材質載入失敗，請檢查網路。', true); });
+  applySurface().catch((err) => { console.error(err); setLoadMsg('⚠ Could not load the stand material. Check your connection.', true); });
 }
 function bindSlider(id, fmt, fn) {
   const input = document.getElementById(id);
@@ -995,16 +995,16 @@ for (const [id, key] of [['shDense', 'density'], ['shSoft', 'softness']]) bindSl
     const mine = ++job;
     if (theme) {
       const seed = Math.floor(Math.random() * 1e9), design = designOf(theme, seed);
-      say('載入實景素材…');
+      say('Loading scenery…');
       try { // 新的載好才換掉舊的
-        const assets = await loadScenery(theme, design, '2k', (n, all) => { if (mine === job) say(`載入實景素材… ${n}/${all}`); });
+        const assets = await loadScenery(theme, design, '2k', (n, all) => { if (mine === job) say(`Loading scenery… ${n}/${all}`); });
         if (mine !== job) return;
         plain ||= { bg: stand.bg, color: '#' + standMat.color.getHexString(), shape: stand.shape, surface: stand.surface, height: stand.height };
         Object.assign(scenery, { theme, seed, design, assets });
         apply(design);
       } catch (err) {
         console.error(err);
-        if (mine === job) { job++; say('⚠ 素材載入失敗，請檢查網路後再試一次。', true); pick.value = scenery.theme; }
+        if (mine === job) { job++; say('⚠ Could not load the scenery. Check your connection and try again.', true); pick.value = scenery.theme; }
         return;
       }
     } else { scenery.theme = ''; if (plain) apply(plain); plain = null; }
@@ -1038,15 +1038,15 @@ const FX_DEFAULT = { brightness: 1, contrast: 1, saturate: 1, hue: 0, warmth: 0,
 const fx = { on: true, ...FX_DEFAULT };
 
 const FX_PRESETS = {
-  '原圖': {},
-  '黑白': { grayscale: 1, contrast: 1.12 },
-  '懷舊': { sepia: 0.6, contrast: 0.95, saturate: 0.85, vignette: 0.35 },
-  '暖調': { warmth: 0.4, saturate: 1.05 },
-  '冷調': { warmth: -0.4, brightness: 1.02 },
-  '高對比': { contrast: 1.35, saturate: 1.15 },
-  '柔和': { contrast: 0.85, brightness: 1.05, saturate: 0.9 },
-  '褪色': { contrast: 0.8, saturate: 0.6, brightness: 1.08, sepia: 0.15 },
-  '鮮豔': { saturate: 1.5, contrast: 1.1, vignette: 0.15 },
+  'Original': {},
+  'B&W': { grayscale: 1, contrast: 1.12 },
+  'Vintage': { sepia: 0.6, contrast: 0.95, saturate: 0.85, vignette: 0.35 },
+  'Warm': { warmth: 0.4, saturate: 1.05 },
+  'Cool': { warmth: -0.4, brightness: 1.02 },
+  'Contrast': { contrast: 1.35, saturate: 1.15 },
+  'Soft': { contrast: 0.85, brightness: 1.05, saturate: 0.9 },
+  'Faded': { contrast: 0.8, saturate: 0.6, brightness: 1.08, sepia: 0.15 },
+  'Vivid': { saturate: 1.5, contrast: 1.1, vignette: 0.15 },
 };
 
 // 滑桿 id → 狀態欄位、顯示格式
@@ -1155,9 +1155,9 @@ function animate() {
 
   if (scanBusy) return; // 掃描計算中：把 GPU 讓出來，畫面停在最後一格
 
-  const on = `燈：${lights.filter((l) => l.enabled).length} 盞`;
+  const on = `Lights: ${lights.filter((l) => l.enabled).length}`;
   studio.render();
-  statusEl.textContent = `${studio.splat ? 'Splat　|　' : ''}柔化陰影 ${Math.round((studio.samples / SAMPLES) * 100)}%　|　${on}`;
+  statusEl.textContent = `${studio.splat ? 'Splat  |  ' : ''}Soft shadows ${Math.round((studio.samples / SAMPLES) * 100)}%  |  ${on}`;
   renderOverlay();
 }
 

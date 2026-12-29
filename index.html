@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="zh-Hant">
+<html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>商品模型展示台 — 打光模擬</title>
+<title>Product Showcase — Lighting & 3D Scan</title>
 <style>
   :root {
     --bg: #16171a;
@@ -55,7 +55,7 @@
   details .body { padding: 4px 12px 12px; }
 
   .row { display: flex; align-items: center; gap: 8px; margin: 7px 0; }
-  .row label { width: 82px; flex-shrink: 0; color: var(--dim); }
+  .row label { width: 104px; flex-shrink: 0; color: var(--dim); }
   .row input[type=range] { flex: 1; accent-color: var(--accent); min-width: 0; }
   .row .val { width: 44px; text-align: right; color: var(--text); flex-shrink: 0; font-variant-numeric: tabular-nums; }
   .row input[type=color] { width: 40px; height: 24px; border: none; background: none; padding: 0; cursor: pointer; }
@@ -94,180 +94,180 @@
 <body>
 <div id="app">
   <div id="viewport">
-    <div id="drophint">把 splat 檔（.ply／.splat）拖進畫面即可載入，拖入影片則進行 3D 掃描</div>
-    <div id="status">初始化中…</div>
-    <div id="dropzone">放開以載入 splat 或影片</div>
-    <div id="loading">載入中…</div>
+    <div id="drophint">Drop a splat file (.ply / .splat) to load it, or a video to 3D-scan it</div>
+    <div id="status">Starting…</div>
+    <div id="dropzone">Drop to load a splat or video</div>
+    <div id="loading">Loading…</div>
     <!-- 濾鏡疊層：色溫（soft-light 混色）與暗角。不攔截滑鼠 -->
     <div id="fxTint" class="fxlayer"></div>
     <div id="fxVignette" class="fxlayer"></div>
   </div>
 
   <div id="panel">
-    <h1>商品模型展示台</h1>
-    <div class="sub">即時打光模擬與影片 3D 掃描</div>
+    <h1>Product Showcase</h1>
+    <div class="sub">Real-time lighting and 3D scanning from video</div>
 
     <details open>
-      <summary>商品模型</summary>
+      <summary>Model</summary>
       <div class="body">
         <div class="btnrow">
-          <button id="btnLoad" class="primary">載入 splat（.ply／.splat）</button>
+          <button id="btnLoad" class="primary">Load splat (.ply / .splat)</button>
         </div>
         <input type="file" id="fileInput" accept=".ply,.splat">
         <div id="loadMsg" class="hint" style="display:none; white-space:pre-wrap;"></div>
-        <div class="row"><label>檔案朝上方向</label><select id="splatUp" disabled>
-          <option value="-y">Y 朝下（多數 3DGS 檔）</option>
-          <option value="y">Y 朝上</option>
-          <option value="z">Z 朝上</option>
+        <div class="row"><label>Up axis</label><select id="splatUp" disabled>
+          <option value="-y">Y down (common)</option>
+          <option value="y">Y up</option>
+          <option value="z">Z up</option>
         </select></div>
-        <div class="row"><label>縮放</label><input type="range" id="prodScale" min="0.2" max="3" step="0.05" value="1"><span class="val" id="prodScaleV">1.00</span></div>
-        <div class="row"><label>旋轉</label><input type="range" id="prodRot" min="-180" max="180" step="1" value="0"><span class="val" id="prodRotV">0°</span></div>
-        <div class="hint">支援標準 3DGS 的 .ply 與 .splat，會自動置中縮放，棚內的燈照得到、也有影子。
-載入後如果倒著或躺著，改「檔案朝上方向」。</div>
+        <div class="row"><label>Scale</label><input type="range" id="prodScale" min="0.2" max="3" step="0.05" value="1"><span class="val" id="prodScaleV">1.00</span></div>
+        <div class="row"><label>Rotation</label><input type="range" id="prodRot" min="-180" max="180" step="1" value="0"><span class="val" id="prodRotV">0°</span></div>
+        <div class="hint">Supports standard 3DGS .ply and .splat files. Models are centered and scaled automatically, lit by the studio lights and cast shadows.
+If the model is upside down or on its side, change “Up axis”.</div>
       </div>
     </details>
 
     <details open id="scanSection">
-      <summary>影片 3D 掃描</summary>
+      <summary>3D Scan from Video</summary>
       <div class="body">
         <div class="btnrow">
-          <button id="btnScan" class="primary">選擇影片並掃描</button>
-          <button id="btnScanCancel" class="danger" style="display:none">取消</button>
+          <button id="btnScan" class="primary">Choose a video to scan</button>
+          <button id="btnScanCancel" class="danger" style="display:none">Cancel</button>
         </div>
         <input type="file" id="scanInput" accept="video/*">
         <progress id="scanBar" max="1" value="0"></progress>
         <div id="scanMsg" class="hint" style="white-space:pre-wrap;"></div>
-        <canvas id="scanSheet" title="去背預覽"></canvas>
-        <div class="row"><label>去背方式</label><select id="scanMethod">
-          <option value="ai">AI 精細（首次下載 219 MB）</option>
-          <option value="fast">AI 快速（5 MB，輪廓較粗）</option>
-          <option value="color">純色背景（免下載）</option>
+        <canvas id="scanSheet" title="Cutout preview"></canvas>
+        <div class="row"><label>Cutout</label><select id="scanMethod">
+          <option value="ai">AI fine (219 MB)</option>
+          <option value="fast">AI fast (5 MB)</option>
+          <option value="color">Plain background</option>
         </select></div>
-        <div class="row"><label>拍攝方式</label><select id="scanMotion">
-          <option value="auto">自動判斷</option>
-          <option value="turntable">相機固定、商品在轉盤上</option>
-          <option value="handheld">手持繞著商品拍</option>
+        <div class="row"><label>Capture</label><select id="scanMotion">
+          <option value="auto">Auto</option>
+          <option value="turntable">Turntable</option>
+          <option value="handheld">Handheld orbit</option>
         </select></div>
-        <div class="row"><label>相機求解</label><select id="scanSolver">
-          <option value="auto">自動（特徵點優先）</option>
-          <option value="sfm">特徵點（有紋理）</option>
-          <option value="silhouette">輪廓（素面商品）</option>
+        <div class="row"><label>Camera solver</label><select id="scanSolver">
+          <option value="auto">Auto (features first)</option>
+          <option value="sfm">Features (textured)</option>
+          <option value="silhouette">Silhouette (plain)</option>
         </select></div>
-        <div class="row"><label>拍攝圈數</label><select id="scanLaps">
-          <option value="auto">自動判斷（一圈多一點）</option>
-          <option value="1">剛好一圈</option>
-          <option value="2">剛好兩圈</option>
+        <div class="row"><label>Turns</label><select id="scanLaps">
+          <option value="auto">Auto (just over 1)</option>
+          <option value="1">Exactly one</option>
+          <option value="2">Exactly two</option>
         </select></div>
-        <div class="row"><label>旋轉方向</label><select id="scanDir">
-          <option value="auto">自動判斷</option>
-          <option value="1">相機逆時針繞／商品順時針轉</option>
-          <option value="-1">相機順時針繞／商品逆時針轉</option>
+        <div class="row"><label>Direction</label><select id="scanDir">
+          <option value="auto">Auto</option>
+          <option value="1">Camera CCW</option>
+          <option value="-1">Camera CW</option>
         </select></div>
-        <div class="row"><label>取樣影格</label><input type="range" id="scanCount" min="0" max="200" step="20" value="0"><span class="val" id="scanCountV">自動</span></div>
-        <div class="row"><label>底部裁切</label><input type="range" id="scanCut" min="0" max="0.4" step="0.01" value="0"><span class="val" id="scanCutV">0%</span></div>
-        <div class="row"><label>訓練品質</label><select id="scanIters">
-          <option value="3000">快速</option>
-          <option value="7000" selected>標準</option>
-          <option value="15000">精細</option>
+        <div class="row"><label>Frames</label><input type="range" id="scanCount" min="0" max="200" step="20" value="0"><span class="val" id="scanCountV">Auto</span></div>
+        <div class="row"><label>Bottom crop</label><input type="range" id="scanCut" min="0" max="0.4" step="0.01" value="0"><span class="val" id="scanCutV">0%</span></div>
+        <div class="row"><label>Quality</label><select id="scanIters">
+          <option value="3000">Fast</option>
+          <option value="7000" selected>Standard</option>
+          <option value="15000">Fine</option>
         </select></div>
-        <div class="row"><label>棚燈影響</label><input type="range" id="scanRelight" min="0" max="1" step="0.05" value="1"><span class="val" id="scanRelightV">1.00</span></div>
+        <div class="row"><label>Relighting</label><input type="range" id="scanRelight" min="0" max="1" step="0.05" value="1"><span class="val" id="scanRelightV">1.00</span></div>
         <div class="btnrow">
-          <button id="btnSplat" disabled>訓練 splat</button>
+          <button id="btnSplat" disabled>Train splat</button>
         </div>
         <div class="btnrow">
-          <button id="btnSplatSave" disabled>儲存 splat（PLY）</button>
+          <button id="btnSplatSave" disabled>Save splat (PLY)</button>
         </div>
         <div id="splatNote" class="hint"></div>
-        <div class="hint">手持繞著主體慢慢走一圈（可以拍好幾個高度、偶爾靠近拍細節），或相機固定、商品放轉盤。
-每個部位都要拍到，沒拍到的那一側不會有資料。背景有圖案、有東西反而更容易算準相機位置。
-影片只在瀏覽器裡處理，不會上傳；AI 模型、求解器與 splat 訓練器需要連網下載。
-<strong>棚內的燈會照亮掃描結果、也會產生影子</strong>。影片當時的光線已經拍進顏色裡，所以拍攝時光線越均勻越好；
-「棚燈影響」調到 0 就是影片原本的樣子。底座或轉盤若一起掃進來，用「底部裁切」切掉。</div>
+        <div class="hint">Walk slowly around the subject with a handheld camera (several heights and a few close-ups help), or keep the camera fixed and use a turntable.
+Cover every side: anything not filmed will be missing. A busy, detailed background actually helps locate the camera.
+Your video is processed in the browser and never uploaded. The AI model, solver and splat trainer are downloaded from the internet.
+Fine cutout downloads its model once (219 MB); fast is lighter but has rougher edges. <strong>The studio lights illuminate the scan and cast shadows.</strong> The light in your video is baked into the colors, so film under even lighting.
+Set “Relighting” to 0 to see the original video look. If a base or turntable was scanned too, remove it with “Bottom crop”.</div>
       </div>
     </details>
 
     <details open id="matSection" style="display:none">
-      <summary>材質</summary>
+      <summary>Material</summary>
       <div class="body">
-        <div class="row"><label>選擇材質</label><select id="matSelect"></select></div>
+        <div class="row"><label>Material</label><select id="matSelect"></select></div>
         <div id="matParams"></div>
-        <div class="hint">也可以直接點畫面中的商品來選取它的材質。</div>
+        <div class="hint">You can also click the product in the view to select its material.</div>
       </div>
     </details>
 
     <details open>
-      <summary>燈光</summary>
+      <summary>Lights</summary>
       <div class="body">
         <div class="btnrow">
-          <button id="addSoftbox">＋柔光箱</button>
-          <button id="addSpot">＋聚光燈</button>
-          <button id="addPoint">＋點光源</button>
+          <button id="addSoftbox">+ Softbox</button>
+          <button id="addSpot">+ Spot</button>
+          <button id="addPoint">+ Point</button>
         </div>
-        <div class="row"><label>位置圖示</label>
+        <div class="row"><label>Gizmos</label>
           <label style="width:auto;color:var(--text);display:flex;align-items:center;gap:6px;cursor:pointer;">
-            <input type="checkbox" id="showHelpersChk" checked> 顯示並可拖曳
+            <input type="checkbox" id="showHelpersChk" checked> Show and drag in view
           </label>
         </div>
         <div id="lightList"></div>
         <div id="lightParams"></div>
-        <div class="hint">點畫面中的燈光圖示可選取，拖曳箭頭直接移動位置。</div>
+        <div class="hint">Click a light in the view to select it, then drag the arrows to move it.</div>
       </div>
     </details>
 
     <details open>
-      <summary>展示台與背景</summary>
+      <summary>Stand & Background</summary>
       <div class="body">
-        <div class="row"><label>佈景環境</label><select id="envTheme">
-          <option value="">無（純色背景）</option>
+        <div class="row"><label>Environment</label><select id="envTheme">
+          <option value="">Plain backdrop</option>
         </select></div>
-        <div class="row" id="rowEnvAmount" style="display:none"><label>佈景數量</label><input type="range" id="envAmount" min="0.2" max="2" step="0.1" value="1"><span class="val" id="envAmountV">1.0</span></div>
+        <div class="row" id="rowEnvAmount" style="display:none"><label>Prop amount</label><input type="range" id="envAmount" min="0.2" max="2" step="0.1" value="1"><span class="val" id="envAmountV">1.0</span></div>
         <div class="btnrow">
-          <button id="btnEnv" class="primary">隨機生成環境</button>
+          <button id="btnEnv" class="primary">Generate random environment</button>
         </div>
         <div id="envMsg" class="hint"></div>
-        <div class="hint">每按一次就換一組擺設與展示台。背景、地面、岩石植物都是實景掃描素材（<a href="https://polyhaven.com" target="_blank" rel="noopener" style="color:inherit">Poly Haven</a>，CC0），第一次用到時下載約 10–20 MB。</div>
-        <div class="row"><label>環境光強度</label><input type="range" id="envInt" min="0" max="2" step="0.05" value="0.7"><span class="val" id="envIntV">0.70</span></div>
-        <div class="row"><label>影子濃度</label><input type="range" id="shDense" min="0" max="1" step="0.05" value="0.7"><span class="val" id="shDenseV">0.70</span></div>
-        <div class="row"><label>影子柔和度</label><input type="range" id="shSoft" min="0.05" max="1" step="0.05" value="0.25"><span class="val" id="shSoftV">0.25</span></div>
-        <div class="hint">影子太淡就調高濃度、調低柔和度。濃度 0、柔和度 1 是照燈的實際大小算，最接近真實攝影棚。只影響柔光箱。</div>
-        <div class="row" id="rowBg"><label>背景顏色</label><input type="color" id="bgColor" value="#d9dade"></div>
-        <div class="row"><label>展示台形狀</label><select id="standShape">
-          <option value="round">圓形</option>
-          <option value="square">方形</option>
-          <option value="hex">六角形</option>
-          <option value="tier">雙層圓台</option>
-          <option value="rock">岩石</option>
-          <option value="wood">原木切片</option>
-          <option value="none">無（只有地面）</option>
+        <div class="hint">Each click creates a new layout and stand. Backdrops, ground, rocks and plants are real-world scans (<a href="https://polyhaven.com" target="_blank" rel="noopener" style="color:inherit">Poly Haven</a>, CC0), about 10–20 MB to download on first use.</div>
+        <div class="row"><label>Ambient light</label><input type="range" id="envInt" min="0" max="2" step="0.05" value="0.7"><span class="val" id="envIntV">0.70</span></div>
+        <div class="row"><label>Shadow density</label><input type="range" id="shDense" min="0" max="1" step="0.05" value="0.7"><span class="val" id="shDenseV">0.70</span></div>
+        <div class="row"><label>Shadow softness</label><input type="range" id="shSoft" min="0.05" max="1" step="0.05" value="0.25"><span class="val" id="shSoftV">0.25</span></div>
+        <div class="hint">If shadows look too faint, raise density and lower softness. Density 0 with softness 1 uses the true light size, closest to a real studio. Affects softboxes only.</div>
+        <div class="row" id="rowBg"><label>Background</label><input type="color" id="bgColor" value="#d9dade"></div>
+        <div class="row"><label>Stand shape</label><select id="standShape">
+          <option value="round">Round</option>
+          <option value="square">Square</option>
+          <option value="hex">Hexagon</option>
+          <option value="tier">Two-tier round</option>
+          <option value="rock">Rock</option>
+          <option value="wood">Wood slice</option>
+          <option value="none">None (ground only)</option>
         </select></div>
-        <div class="row" id="rowSurface"><label>展示台材質</label><select id="standSurface">
-          <option value="">素面</option>
+        <div class="row" id="rowSurface"><label>Stand material</label><select id="standSurface">
+          <option value="">Plain</option>
         </select></div>
-        <div class="row"><label>展示台顏色</label><input type="color" id="standColor" value="#f1f1f3"></div>
-        <div class="row"><label>展示台大小</label><input type="range" id="standSize" min="0.6" max="4" step="0.05" value="1.7"><span class="val" id="standSizeV">1.70</span></div>
-        <div class="row"><label>展示台高度</label><input type="range" id="standHeight" min="0.05" max="1.2" step="0.05" value="0.3"><span class="val" id="standHeightV">0.30</span></div>
-        <div class="row"><label>展示台粗糙度</label><input type="range" id="standRough" min="0.05" max="1" step="0.05" value="0.55"><span class="val" id="standRoughV">0.55</span></div>
+        <div class="row"><label>Stand color</label><input type="color" id="standColor" value="#f1f1f3"></div>
+        <div class="row"><label>Stand size</label><input type="range" id="standSize" min="0.6" max="4" step="0.05" value="1.7"><span class="val" id="standSizeV">1.70</span></div>
+        <div class="row"><label>Stand height</label><input type="range" id="standHeight" min="0.05" max="1.2" step="0.05" value="0.3"><span class="val" id="standHeightV">0.30</span></div>
+        <div class="row"><label>Stand roughness</label><input type="range" id="standRough" min="0.05" max="1" step="0.05" value="0.55"><span class="val" id="standRoughV">0.55</span></div>
       </div>
     </details>
 
     <details open>
-      <summary>濾鏡</summary>
+      <summary>Filters</summary>
       <div class="body">
-        <div class="row"><label>啟用</label>
+        <div class="row"><label>Enable</label>
           <label style="width:auto;color:var(--text);display:flex;align-items:center;gap:6px;cursor:pointer;">
-            <input type="checkbox" id="fxOn" checked> 套用濾鏡（取消勾選可比對原圖）
+            <input type="checkbox" id="fxOn" checked> Uncheck to compare
           </label>
         </div>
         <div class="presets" id="fxPresets"></div>
-        <div class="row"><label>亮度</label><input type="range" id="fxBrightness" min="0.5" max="1.5" step="0.01" value="1"><span class="val" id="fxBrightnessV">1.00</span></div>
-        <div class="row"><label>對比</label><input type="range" id="fxContrast" min="0.5" max="1.8" step="0.01" value="1"><span class="val" id="fxContrastV">1.00</span></div>
-        <div class="row"><label>飽和度</label><input type="range" id="fxSaturate" min="0" max="2" step="0.01" value="1"><span class="val" id="fxSaturateV">1.00</span></div>
-        <div class="row"><label>色相</label><input type="range" id="fxHue" min="-180" max="180" step="1" value="0"><span class="val" id="fxHueV">0°</span></div>
-        <div class="row"><label>冷暖</label><input type="range" id="fxWarmth" min="-1" max="1" step="0.01" value="0"><span class="val" id="fxWarmthV">0.00</span></div>
-        <div class="row"><label>黑白</label><input type="range" id="fxGrayscale" min="0" max="1" step="0.01" value="0"><span class="val" id="fxGrayscaleV">0.00</span></div>
-        <div class="row"><label>懷舊</label><input type="range" id="fxSepia" min="0" max="1" step="0.01" value="0"><span class="val" id="fxSepiaV">0.00</span></div>
-        <div class="row"><label>暗角</label><input type="range" id="fxVignetteAmt" min="0" max="1" step="0.01" value="0"><span class="val" id="fxVignetteAmtV">0.00</span></div>
-        <div class="hint">濾鏡是疊在成品上的後製，不影響渲染本身。</div>
+        <div class="row"><label>Brightness</label><input type="range" id="fxBrightness" min="0.5" max="1.5" step="0.01" value="1"><span class="val" id="fxBrightnessV">1.00</span></div>
+        <div class="row"><label>Contrast</label><input type="range" id="fxContrast" min="0.5" max="1.8" step="0.01" value="1"><span class="val" id="fxContrastV">1.00</span></div>
+        <div class="row"><label>Saturation</label><input type="range" id="fxSaturate" min="0" max="2" step="0.01" value="1"><span class="val" id="fxSaturateV">1.00</span></div>
+        <div class="row"><label>Hue</label><input type="range" id="fxHue" min="-180" max="180" step="1" value="0"><span class="val" id="fxHueV">0°</span></div>
+        <div class="row"><label>Warmth</label><input type="range" id="fxWarmth" min="-1" max="1" step="0.01" value="0"><span class="val" id="fxWarmthV">0.00</span></div>
+        <div class="row"><label>Grayscale</label><input type="range" id="fxGrayscale" min="0" max="1" step="0.01" value="0"><span class="val" id="fxGrayscaleV">0.00</span></div>
+        <div class="row"><label>Sepia</label><input type="range" id="fxSepia" min="0" max="1" step="0.01" value="0"><span class="val" id="fxSepiaV">0.00</span></div>
+        <div class="row"><label>Vignette</label><input type="range" id="fxVignetteAmt" min="0" max="1" step="0.01" value="0"><span class="val" id="fxVignetteAmtV">0.00</span></div>
+        <div class="hint">Filters are applied on top of the final image and do not change the render itself.</div>
       </div>
     </details>
   </div>

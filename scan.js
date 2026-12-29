@@ -50,7 +50,7 @@ function once(target, ok, ms) {
     let left = ms;
     const done = (fn, v) => { clearInterval(t); target.removeEventListener(ok, good); target.removeEventListener('error', bad); fn(v); };
     const good = () => done(resolve, true);
-    const bad = () => done(reject, new Error('瀏覽器無法解碼這支影片，請改用 H.264 的 MP4 或 WebM'));
+    const bad = () => done(reject, new Error('This browser cannot decode the video. Try an H.264 MP4 or WebM'));
     const t = setInterval(() => { if (!document.hidden && (left -= 250) <= 0) done(resolve, false); }, 250);
     target.addEventListener(ok, good);
     target.addEventListener('error', bad);
@@ -70,7 +70,7 @@ async function seek(video, t) {
     if (await seeked) return;
     await nudge(video); // 解碼卡住，推一下再試
   }
-  throw new Error(`影片讀到第 ${t.toFixed(1)} 秒時逾時，請換短一點或 1080p 的影片再試`);
+  throw new Error(`Reading the video timed out at ${t.toFixed(1)} s. Try a shorter or 1080p video`);
 }
 
 // 開影片，把 use(取格函式, 長度) 跑完後釋放。取格函式：grab(時間, 長邊上限) → { w, h, rgba }
@@ -84,11 +84,11 @@ async function withVideo(file, use) {
     const ready = once(video, 'loadedmetadata', 60000);
     video.src = url;
     video.load();
-    if (!(await ready)) throw new Error('影片打不開（等了 60 秒）。影片若還在雲端硬碟上，請先下載到電腦再選');
+    if (!(await ready)) throw new Error('The video did not open within 60 s. If it is in cloud storage, download it to this computer first');
     await nudge(video);
     if (!isFinite(video.duration)) await seek(video, 1e7); // MediaRecorder 錄的 WebM 沒寫長度，跳到最後面才會算出來
     const dur = isFinite(video.duration) ? video.duration : video.currentTime;
-    if (!(dur > 0.5)) throw new Error('影片太短');
+    if (!(dur > 0.5)) throw new Error('The video is too short');
     // rect = { x, y, sw, sh, w, h }：從原始解析度裁 sw×sh，縮放成 w×h
     const grab = async (t, max, rect) => {
       if (rect) {
@@ -121,7 +121,7 @@ async function extractFrames(file, opt, step) {
       const n = Math.round(clamp(Math.max(count * 3, dur * 6), 90, Math.max(90, dur * 24)));
       const small = [];
       for (let i = 0; i < n; i++) {
-        await step((i / n) * 0.6, `測量轉速 ${i + 1}/${n}`);
+        await step((i / n) * 0.6, `Measuring motion ${i + 1}/${n}`);
         small.push(toGray(await grab((i / n) * dur, 320)));
       }
       pace = await measurePace(small);
@@ -141,7 +141,7 @@ async function extractFrames(file, opt, step) {
     }
     const frames = [];
     for (let i = 0; i < count; i++) {
-      await step((pace ? 0.6 : 0) + (i / count) * (pace ? 0.4 : 1), `抽取影格 ${i + 1}/${count}`);
+      await step((pace ? 0.6 : 0) + (i / count) * (pace ? 0.4 : 1), `Extracting frames ${i + 1}/${count}`);
       frames.push({ t: i, time: times[i], ...(await grab(times[i], FRAME_MAX)) });
     }
     return Object.assign(frames, { pace });
@@ -312,13 +312,13 @@ async function fetchModel({ url, mb }, progress) {
   const hit = await cache?.match(url);
   if (hit) return new Uint8Array(await hit.arrayBuffer());
   const res = await fetch(url);
-  if (!res.ok) throw new Error(`模型下載失敗（${res.status}）`);
+  if (!res.ok) throw new Error(`Model download failed (${res.status})`);
   const parts = [], reader = res.body.getReader();
   for (let got = 0; ;) {
     const { done, value } = await reader.read();
     if (done) break;
     parts.push(value); got += value.length;
-    await progress(got / (mb * 1e6), `下載去背模型 ${Math.round(got / 1e6)}/${mb} MB（只有第一次）`);
+    await progress(got / (mb * 1e6), `Downloading cutout model ${Math.round(got / 1e6)}/${mb} MB (first time only)`);
   }
   const blob = new Blob(parts);
   await cache?.put(url, new Response(blob)).catch(() => {}); // 空間不足就算了
@@ -330,13 +330,13 @@ async function loadSegmenter(kind, progress) {
   ort.env.wasm.wasmPaths = ORT_BASE;
   ort.env.wasm.numThreads = 1; // 多執行緒要 COOP/COEP 標頭，靜態伺服器與單檔版都沒有
   const model = MODELS[kind], adapter = await navigator.gpu?.requestAdapter();
-  if (kind === 'fine' && !adapter?.features.has('shader-f16')) throw new Error('這個裝置不支援 WebGPU 半精度運算');
+  if (kind === 'fine' && !adapter?.features.has('shader-f16')) throw new Error('This device does not support WebGPU half precision');
   const data = await fetchModel(model, progress);
   const make = (ep) => ort.InferenceSession.create(data, { executionProviders: [ep] });
   // 預設會留住每一層的暫存，5 MB 的模型佔到 440 MB 顯示記憶體。這樣設平時 5 MB、最高 194 MB，結果相同
   const gpu = kind === 'fast' ? { name: 'webgpu', preferredLayout: 'NCHW', storageBufferCacheMode: 'lazyRelease' } : 'webgpu';
   let session = null;
-  if (adapter) session = await make(gpu).catch((err) => { if (kind === 'fine') throw err; console.warn('WebGPU 去背不可用，改用 WASM', err); return null; });
+  if (adapter) session = await make(gpu).catch((err) => { if (kind === 'fine') throw err; console.warn('WebGPU cutout unavailable, using WASM', err); return null; });
   return (segmenter = { ort, kind, S: model.size, session: session || await make('wasm') });
 }
 
@@ -754,26 +754,26 @@ self.onmessage = async ({ data: { images, extra } }) => {
     self.postMessage({ result: { cams: r.cams, points: r.points.map((p) => p.X), rms: r.rmsBA, bent: r.against / pairs } });
   } catch (err) { self.postMessage({ error: String((err && err.message) || err) }); }
 };`;
-const SFM_STAGE = { features: '找特徵點', matching: '比對特徵點', focal: '估計焦距', register: '求相機位置', ba: '最佳化相機' };
+const SFM_STAGE = { features: 'Finding features', matching: 'Matching features', focal: 'Estimating focal length', register: 'Solving camera positions', ba: 'Refining cameras' };
 
 async function runSfm(images, step, extra = {}) {
   const url = URL.createObjectURL(new Blob([SFM_WORKER], { type: 'text/javascript' }));
   const worker = new Worker(url, { type: 'module' });
-  let msg = '載入求解器', p = 0, out = null;
+  let msg = 'Loading solver', p = 0, out = null;
   worker.onmessage = ({ data }) => {
     if (data.log) { console.debug('[sfm]', data.log); return; }
     if (data.result || data.error) { out = data; return; }
     msg = SFM_STAGE[data.stage] || msg;
     if (data.total) p = Math.max(p, { features: 0, matching: 0.3 }[data.stage] ?? 0.5) + 0.002;
   };
-  worker.onerror = (e) => { out = { error: e.message || 'worker 無法啟動' }; };
+  worker.onerror = (e) => { out = { error: e.message || 'worker could not start' }; };
   worker.postMessage({ images, extra });
   const t0 = performance.now();
   try {
     while (!out) { // 輪詢而不是 await：按取消時 step 會丟例外，finally 就能終止 worker
-      await step(Math.min(p, 0.98), `${msg}（${Math.round((performance.now() - t0) / 1000)} 秒）`);
+      await step(Math.min(p, 0.98), `${msg} (${Math.round((performance.now() - t0) / 1000)} s)`);
       await new Promise((r) => setTimeout(r, 150));
-      if (performance.now() - t0 > 6e5) out = { error: '逾時' };
+      if (performance.now() - t0 > 6e5) out = { error: 'timed out' };
     }
   } finally { worker.terminate(); URL.revokeObjectURL(url); }
   if (out.error) throw new Error(out.error);
@@ -872,7 +872,7 @@ async function solveVideo(frames, step) {
       if (!best || score > best.score) best = Object.assign(r, { score });
       if (r.cams.length > n * 0.9 && r.bent < 0.02 && r.rms < 1) break;
     } catch (err) {
-      await step(0.5, '換一種方式求解'); // 使用者按了取消的話會在這裡丟出去
+      await step(0.5, 'Trying another solver'); // 使用者按了取消的話會在這裡丟出去
       error = err;
     }
   }
@@ -884,7 +884,7 @@ async function solveVideo(frames, step) {
 async function solveBySfm(frames, scene, step) {
   const r = scene ? await solveVideo(frames, step) : await runSfm(frames.map((f) => sfmImage(f, true)), step);
   let { cams, points, rms } = r;
-  const need = Math.max(12, frames.length * 0.6), short = () => new Error(`只有 ${cams.length}/${frames.length} 格求出相機位置`);
+  const need = Math.max(12, frames.length * 0.6), short = () => new Error(`Camera positions were found for only ${cams.length}/${frames.length} frames`);
   if (cams.length < need) throw short();
   cams.sort((a, b) => a.imgIdx - b.imgIdx);
   if (!scene || r.bent > 0.02) cams = dropJumps(cams, (c) => frames[c.imgIdx].time ?? c.imgIdx);
@@ -934,9 +934,9 @@ async function calibrate(frames, opt, step) {
       sfm = await solveBySfm(frames, handheld, (p, m) => step(p * 0.6, m));
       sfm.handheld = handheld;
     } catch (err) {
-      await step(0.6, '特徵點不足，改用輪廓求解'); // 使用者按了取消的話會在這裡丟出去
-      console.warn('SfM：', err);
-      if (opt.solver === 'sfm') throw new Error(`特徵點求解失敗：${err.message}`);
+      await step(0.6, 'Not enough features, using silhouettes'); // 使用者按了取消的話會在這裡丟出去
+      console.warn('SfM:', err);
+      if (opt.solver === 'sfm') throw new Error(`Feature solver failed: ${err.message}`);
     }
     // 手持用整個畫面求解，重投影誤差小就可信；輪廓誤差此時反映的是去背不一致，不是相機錯
     if (sfm && (sfm.trusted || sfm.loss < 2.5 || opt.solver === 'sfm')) return sfm;
@@ -961,7 +961,7 @@ async function solveBySilhouette(frames, opt, step) {
     const out = [];
     for (const dir of dirs) {
       const at = (x) => p0 + (p1 - p0) * ((dirs.indexOf(dir) + x) / dirs.length);
-      const mode = handheld ? '手持' : '轉盤';
+      const mode = handheld ? 'handheld' : 'turntable';
       const oy = mean(cys) - h / 2;
       frames.forEach((f, i) => {
         // 手持時相機會跟著主體，先以主體在畫面中的位置與高度估計晃動
@@ -973,7 +973,7 @@ async function solveBySilhouette(frames, opt, step) {
       let best = null;
       const starts = [5, 18, 32, 50];
       for (const e of starts) {
-        await step(at((starts.indexOf(e) / starts.length) * 0.4), `校正相機（${mode}）`);
+        await step(at((starts.indexOf(e) / starts.length) * 0.4), `Calibrating camera (${mode})`);
         for (const T of periods) {
           const r = solveGlobal(frames, T, dir, { e, fov: 50, ox, k: 1 }, 26, cap);
           if (!best || r.loss < best.loss) best = { ...r, period: T };
@@ -983,7 +983,7 @@ async function solveBySilhouette(frames, opt, step) {
       best = solveGlobal(frames, period, dir, best.g, 70, cap);
       if (handheld) {
         for (let i = 0; i < 4; i++) {
-          await step(at(0.5 + i * 0.12), `校正相機（${mode}，第 ${i + 1} 輪）`);
+          await step(at(0.5 + i * 0.12), `Calibrating camera (${mode}, pass ${i + 1})`);
           refineFrames(frames, best.g, period, dir, cap);
           await breathe();
           best = solveGlobal(frames, period, dir, best.g, 30, cap);
@@ -991,7 +991,7 @@ async function solveBySilhouette(frames, opt, step) {
       }
       if (!handheld && opt.uneven) {
         for (let i = 0; i < 3; i++) {
-          await step(at(0.6 + i * 0.12), `修正轉角（第 ${i + 1} 輪）`);
+          await step(at(0.6 + i * 0.12), `Refining angles (pass ${i + 1})`);
           refineAngles(frames, best.g, period, dir, cap);
           best = solveGlobal(frames, period, dir, best.g, 30, cap);
         }
@@ -1031,7 +1031,7 @@ async function carve(views, box, n, k, step, partial) {
   const F = new Float32Array(dim[0] * dim[1] * dim[2]);
   const low = new Float64Array(k + 1), P = [0, 0, 0];
   for (let y = 0, i = 0; y < dim[1]; y++) {
-    if (step && y % 6 === 0) await step(y / dim[1], '重建外形');
+    if (step && y % 6 === 0) await step(y / dim[1], 'Reconstructing shape');
     const Y = org[1] + y * cell;
     for (let z = 0; z < dim[2]; z++) for (let x = 0; x < dim[0]; x++, i++) {
       const X = org[0] + x * cell, Z = org[2] + z * cell;
@@ -1232,7 +1232,7 @@ async function fuseDepth({ F, dim, org, cell }, views, depthOf, step) {
   const [nx, , nz] = dim, m = at.length, X = new Float32Array(m), Y = new Float32Array(m), Z = new Float32Array(m), sum = new Float32Array(m), cnt = new Uint16Array(m), hid = new Uint16Array(m);
   at.forEach((i, j) => { const y = Math.floor(i / (nx * nz)), r = i - y * nx * nz; X[j] = org[0] + (r % nx) * cell; Y[j] = org[1] + y * cell; Z[j] = org[2] + Math.floor(r / nx) * cell; });
   for (let c = 0; c < views.length; c++) {
-    if (c % 4 === 0) await step(c / views.length, '修整外形');
+    if (c % 4 === 0) await step(c / views.length, 'Refining shape');
     const v = views[c], { w, h, z, px } = depthOf(v);
     for (let j = 0; j < m; j++) {
       const x = X[j], y = Y[j], q = Z[j], d = v.d0 + x * v.n[0] + y * v.n[1] + q * v.n[2];
@@ -1270,7 +1270,7 @@ async function bakeTexture(geo, views, col, depthOf, step) {
   const P = geo.attributes.position.array, N = geo.attributes.normal.array, I = geo.index.array, n = P.length / 3, quads = I.length / 6;
   const TOP = 4, ids = new Int16Array(n * (TOP + 1)).fill(-1), ws = new Float32Array(n * (TOP + 1));
   const ref = toBytes(col);
-  await step(0, '烘焙貼圖');
+  await step(0, 'Baking texture');
   eachSeen(P, N, views, depthOf, (i, ci, cos, edge, u, v, d) => {
     const c = views[ci], q = (Math.min(c.h - 1, Math.round(v)) * c.w + Math.min(c.w - 1, Math.round(u))) * 4, { rgba } = c.f;
     const w = (cos * cos * (c.focal / d) / 1000) ** 2 * edge * agree(rgba, q, ref, i * 3), b = i * (TOP + 1);
@@ -1286,7 +1286,7 @@ async function bakeTexture(geo, views, col, depthOf, step) {
   const pos = new Float32Array(quads * 12), nor = new Float32Array(quads * 12), uv = new Float32Array(quads * 8), idx = new Uint32Array(quads * 6);
   const cu = [0, 1, 1, 0], cv = [0, 0, 1, 1], vw = new Float32Array(views.length * 4);
   for (let f = 0; f < quads; f++) {
-    if (f % 4000 === 0) await step(f / quads, '烘焙貼圖');
+    if (f % 4000 === 0) await step(f / quads, 'Baking texture');
     const t = f * 6, q = I[t + 2] === I[t + 4] ? [I[t], I[t + 1], I[t + 2], I[t + 5]] : [I[t], I[t + 4], I[t + 1], I[t + 2]]; // surfaceNets 的 quad() 有正反兩種寫法
     const x0 = (f % cols) * T, y0 = Math.floor(f / cols) * T, used = [];
     q.forEach((i, a) => {
@@ -1379,33 +1379,33 @@ export async function scanFrames(frames, options, step) {
   // 手持影片這一趟只用來找主體在哪，抽約 40 格就夠；之後會從原始解析度逐格重做
   const every = navigator.gpu && opt.solver !== 'silhouette' && (opt.motion === 'handheld' || (auto && pace?.handheld)) ? Math.max(1, Math.round(frames.length / 40)) : 1;
   for (const kind of { ai: ['fine', 'fast'], fast: ['fast'] }[method] || []) {
-    await step(0.12, '載入去背模型');
+    await step(0.12, 'Loading cutout model');
     try { seg = await loadSegmenter(kind, (p, m) => step(0.12 + 0.03 * Math.min(1, p), m)); break; } catch (err) {
       console.warn(err); // 按了取消的話，下一個 step 會再丟出去
-      if (kind === 'fine') warnings.push('精細去背在這台裝置跑不動，已改用快速模型，輪廓會比較粗');
+      if (kind === 'fine') warnings.push('The fine cutout model cannot run on this device, so the fast model was used and edges are rougher');
     }
   }
   if (method !== 'color' && !seg) {
     method = 'color';
-    warnings.push('去背模型載入失敗（可能沒有網路），已改用純色背景去背');
+    warnings.push('The cutout model could not be loaded (no connection?), so plain-background cutout was used');
   }
   const some = frames.filter((_, i) => i % every === 0);
   for (let i = 0; i < some.length; i++) {
     const f = some[i];
-    await step(0.15 + 0.35 * (i / some.length), `去背 ${i + 1}/${some.length}`);
+    await step(0.15 + 0.35 * (i / some.length), `Removing background ${i + 1}/${some.length}`);
     if (!f.mask) f.mask = seg ? await maskByAI(seg, f) : maskByColor(f);
     f.box = maskBox(f.mask, f.w, f.h);
   }
   if (seg) await releaseSegmenter(); // 求相機要好一陣子，先把模型的顯示記憶體還回去，裁切主體時再載入
   const med = median(some.map((f) => f.box.area));
   const { w, h } = frames[0];
-  if (med < w * h * 0.004) throw new Error('去背找不到主體。請讓主體占畫面大一點，或換一種去背方式');
+  if (med < w * h * 0.004) throw new Error('No subject found. Film the subject larger in the frame, or try another cutout method');
   for (const f of some) f.sdf = signedDistance(f.mask, w, h);
   opt.handheld = opt.motion === 'handheld' || every > 1 || (auto && backgroundMotion(frames) > 5);
   // 手持時遠近差很多、又用整個畫面求相機，去背不準的影格也有用；之後會再依 3D 位置檢查
   const good = frames.filter((f) => !f.mask || (opt.handheld ? f.box.area > w * h * 0.004 : f.box.area > med * 0.4 && f.box.area < med * 2.5));
-  if (good.length < 12) throw new Error(`只有 ${good.length} 格去背成功，至少需要 12 格`);
-  if (good.length < frames.length) warnings.push(`略過 ${frames.length - good.length} 格去背異常的影格`);
+  if (good.length < 12) throw new Error(`Cutout worked on only ${good.length} frames; at least 12 are needed`);
+  if (good.length < frames.length) warnings.push(`Skipped ${frames.length - good.length} frames with a bad cutout`);
   const masked = good.filter((f) => f.mask);
   const cut = masked.filter((f) => f.box.x0 < 2 || f.box.y0 < 2 || f.box.x1 > w - 3 || f.box.y1 > h - 3).length;
   for (const f of masked) f.contour = contourPoints(f.mask, w, h, 24);
@@ -1415,10 +1415,10 @@ export async function scanFrames(frames, options, step) {
   const lost = good.length - cal.frames.length;
   if (!scene) maskedOnly(cal);
   if (cut > masked.length * 0.2 && !scene) warnings.push(CROPPED); // 場景路線等找到主體的 3D 位置再判斷
-  if (cal.loss > 3 && !scene) warnings.push(`輪廓對不太起來（誤差 ${cal.loss.toFixed(1)} px），外形可能失準——請確認影片有繞滿一圈，或手動指定拍攝方式與圈數`);
+  if (cal.loss > 3 && !scene) warnings.push(`Silhouettes do not line up well (error ${cal.loss.toFixed(1)} px), so the shape may be off. Make sure the video covers a full turn, or set Capture and Turns manually`);
   if (cal.shaky || (opt.handheld && cal.kind !== 'sfm')) warnings.push(SHAKY);
-  if (cal.gap > 50) warnings.push(`有 ${Math.round(cal.gap)}° 沒拍到，那一側沒有資料，轉過去看會是破的`);
-  if (cal.kind === 'sfm' && lost > 0) warnings.push(`${lost} 格求不出相機位置，已略過`);
+  if (cal.gap > 50) warnings.push(`${Math.round(cal.gap)}° was not filmed; that side has no data and will look broken`);
+  if (cal.kind === 'sfm' && lost > 0) warnings.push(`Skipped ${lost} frames whose camera position could not be found`);
   return { frames: cal.frames, all: masked, cal, pace, warnings, method, scene, seg: seg && seg.kind };
 }
 
@@ -1431,7 +1431,7 @@ function maskedOnly(cal) {
 // 載入的 splat 檔沒有影片可以參考：由 densityVolume 的體素取表面，顏色放在頂點上
 export function surfaceOf(vol) {
   const mesh = keepLargest(surfaceNets(vol), 0.04);
-  if (mesh.idx.length < 300) throw new Error('splat 太零散，求不出表面');
+  if (mesh.idx.length < 300) throw new Error('The splats are too scattered to form a surface');
   smooth(mesh, 5);
   const geo = toGeometry(mesh), { pos } = mesh, col = new Float32Array(pos.length), c = new THREE.Color(), { dim, org, cell, rgb } = vol;
   for (let i = 0; i < pos.length; i += 3) {
@@ -1441,8 +1441,8 @@ export function surfaceOf(vol) {
     c.setRGB(rgb[at * 3], rgb[at * 3 + 1], rgb[at * 3 + 2], THREE.SRGBColorSpace).toArray(col, i);
   }
   geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  const obj = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ name: '掃描表面', vertexColors: true, roughness: 0.65, metalness: 0 }));
-  obj.name = '3D 掃描';
+  const obj = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ name: 'Scanned surface', vertexColors: true, roughness: 0.65, metalness: 0 }));
+  obj.name = '3D scan';
   const root = new THREE.Group();
   root.add(obj);
   return root;
@@ -1464,20 +1464,20 @@ export async function buildMesh(scan, options, step) {
       box.min[a] = Math.min(box.min[a], c - rough.cell); box.max[a] = Math.max(box.max[a], c + rough.cell);
     });
   }
-  if (box.min[0] > box.max[0]) throw new Error('各視角的輪廓沒有交集，無法重建。請確認影片是繞著同一個主體拍攝');
+  if (box.min[0] > box.max[0]) throw new Error('The silhouettes do not overlap, so nothing can be reconstructed. Make sure the video circles a single subject');
   const vol = await carve(views, box, opt.grid, k, (p, m) => step(0.8 + 0.12 * p, m), scan.scene);
   if (scan.depthOf) await fuseDepth(vol, views, scan.depthOf, (p, m) => step(0.9 + 0.03 * p, m));
   const { floor } = trimCaps(vol, scan.cal.g.e, opt.cutBottom, scan.base);
   const mesh = keepLargest(surfaceNets(vol), scan.scene ? 0.04 : 1);
-  if (mesh.idx.length < 300) throw new Error('重建結果是空的，請檢查去背預覽');
-  await step(0.93, '上色');
+  if (mesh.idx.length < 300) throw new Error('The reconstruction is empty. Check the cutout preview');
+  await step(0.93, 'Coloring');
   smooth(mesh, 5);
   const geo = toGeometry(mesh);
   let { col } = colorize(geo, views, 1, scan.depthOf); // 先讓所有視角平均表決，再逐次收斂到多數的顏色
   for (const power of [1, 4]) ({ col } = colorize(geo, views, power, scan.depthOf, toBytes(col)));
   const skin = await bakeTexture(geo, views, col, scan.depthOf, (p, m) => step(0.94 + 0.06 * p, m));
-  const obj = new THREE.Mesh(skin.geo, new THREE.MeshStandardMaterial({ name: '掃描表面', map: skin.map, roughness: 0.65, metalness: 0 }));
-  obj.name = '3D 掃描';
+  const obj = new THREE.Mesh(skin.geo, new THREE.MeshStandardMaterial({ name: 'Scanned surface', map: skin.map, roughness: 0.65, metalness: 0 }));
+  obj.name = '3D scan';
   const root = new THREE.Group();
   root.add(obj);
   // 給 splat 訓練當起點的表面點（sRGB）
@@ -1523,8 +1523,8 @@ function vote(X, views) {
   return n > views.length * 0.15 ? k / n : 0;
 }
 
-const SHAKY = '相機位置可能算得不準，形狀會歪。慢一點走、讓背景多入鏡會改善';
-const CROPPED = '主體有超出畫面的部分，重建會不完整';
+const SHAKY = 'Camera positions may be inaccurate and the shape may be distorted. Move slower and keep more background in the frame';
+const CROPPED = 'Parts of the subject are out of frame, so the result will be incomplete';
 
 // 以特徵點投票找出主體在 3D 的位置，回到影片從原始解析度裁出它，重新去背。
 // 每格都框同一塊 3D 區域，去背模型看到的構圖一致，結果也比較一致
@@ -1551,7 +1551,7 @@ async function focusSubject(file, scan, step) {
   }).filter(Boolean).sort((a, b) => a - b);
   if (reach.length > 5) R = clamp(reach[Math.floor(reach.length * 0.75)], R, R * 1.8);
   Object.assign(scan, { center: c, radius: R });
-  const seg = scan.seg && await loadSegmenter(scan.seg, () => step(0.8, '載入去背模型'));
+  const seg = scan.seg && await loadSegmenter(scan.seg, () => step(0.8, 'Loading cutout model'));
   await withVideo(file, async (grab, dur, W, H) => {
     const q = W / scan.frames[0].w;
     const rects = views.map((v) => {
@@ -1564,7 +1564,7 @@ async function focusSubject(file, scan, step) {
     const out = Math.round(clamp(median(rects.map((r) => Math.max(r.sw, r.sh))), 256, 900));
     const frames = [], cams = [];
     for (let i = 0; i < views.length; i++) {
-      await step(0.8 + 0.2 * (i / views.length), `裁切主體 ${i + 1}/${views.length}`);
+      await step(0.8 + 0.2 * (i / views.length), `Cropping subject ${i + 1}/${views.length}`);
       const r = rects[i], z = out / Math.max(r.sw, r.sh), w = Math.round(r.sw * z), h = Math.round(r.sh * z);
       const f = { t: scan.frames[i].t, ...(await grab(scan.frames[i].time, 0, { ...r, w, h })) };
       if (seg) {

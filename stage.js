@@ -127,24 +127,24 @@ export function woodRings() {
   rings = new THREE.CanvasTexture(cv); rings.colorSpace = THREE.SRGBColorSpace; rings.anisotropy = 8;
   return rings;
 }
-export const SURFACES = { concrete_floor_worn_001: '混凝土', white_plaster_02: '灰泥', rock_boulder_dry: '岩石', sandstone_cracks: '砂岩', oak_veneer_01: '橡木', wood_table_001: '深色木板' };
+export const SURFACES = { concrete_floor_worn_001: 'Concrete', white_plaster_02: 'Plaster', rock_boulder_dry: 'Rock', sandstone_cracks: 'Sandstone', oak_veneer_01: 'Oak', wood_table_001: 'Dark wood' };
 
 // ---------- 佈景 ----------
 // 實景：天空（全景）、地面、展示台 [造型, 材質]、物件。
 // 物件：[檔名, 數量, 最長邊下限, 上限, 離展示台最近, 最遠, 往兩側的角度, 選項]
 const FERN = { alpha: 'fern_02_alpha' }, POT = { whole: true, alpha: 'potted_plant_02_leaves_alpha' };
 const SCENES = {
-  forest: { name: '森林', skies: ['mossy_forest', 'misty_pines'], grounds: ['forrest_ground_01', 'brown_mud_leaves_01'], relief: 0.12, stands: [['wood'], ['rock', 'rock_boulder_dry']],
+  forest: { name: 'Forest', skies: ['mossy_forest', 'misty_pines'], grounds: ['forrest_ground_01', 'brown_mud_leaves_01'], relief: 0.12, stands: [['wood'], ['rock', 'rock_boulder_dry']],
     props: [['rock_moss_set_01', 6, 0.5, 1.3, 0.25, 2.2, 1.45], ['fern_02', 14, 0.5, 0.95, 0.1, 2.2, 1.6, FERN], ['shrub_sorrel_01', 40, 0.12, 0.24, 0.04, 1.4, 2.6, { alpha: 'shrub_sorrel_01_alpha' }], ['rock_moss_set_01', 9, 0.08, 0.22, 0.05, 1.6, 2.4]] },
-  meadow: { name: '草地', skies: ['meadow_2', 'lilienstein', 'autumn_park'], grounds: ['leafy_grass'], relief: 0.1, stands: [['wood'], ['rock', 'rock_boulder_dry'], ['round', 'white_plaster_02']],
+  meadow: { name: 'Meadow', skies: ['meadow_2', 'lilienstein', 'autumn_park'], grounds: ['leafy_grass'], relief: 0.1, stands: [['wood'], ['rock', 'rock_boulder_dry'], ['round', 'white_plaster_02']],
     props: [['rock_moss_set_02', 4, 0.4, 0.9, 0.35, 2.2, 1.45], ['flower_gazania', 34, 0.16, 0.34, 0.05, 1.9, 2.4, { alpha: 'flower_gazania_alpha' }], ['shrub_03', 16, 0.35, 0.7, 0.3, 2.3, 1.5, { alpha: 'shrub_03_alpha' }], ['shrub_sorrel_01', 40, 0.1, 0.22, 0.04, 1.6, 2.6, { alpha: 'shrub_sorrel_01_alpha' }]] },
-  desert: { name: '沙漠', skies: ['goegap', 'klippad_dawn_2', 'rogland_overcast'], grounds: ['sandy_gravel_02', 'gravelly_sand'], relief: 0.16, stands: [['rock', 'sandstone_cracks'], ['round', 'sandstone_cracks']],
+  desert: { name: 'Desert', skies: ['goegap', 'klippad_dawn_2', 'rogland_overcast'], grounds: ['sandy_gravel_02', 'gravelly_sand'], relief: 0.16, stands: [['rock', 'sandstone_cracks'], ['round', 'sandstone_cracks']],
     props: [['namaqualand_boulder_03', 3, 0.7, 1.4, 0.35, 2.2, 1.35], ['namaqualand_boulder_05', 5, 0.35, 0.9, 0.2, 2, 1.5], ['namaqualand_boulder_05', 16, 0.05, 0.16, 0.05, 2, 2.5], ['shrub_03', 8, 0.3, 0.55, 0.2, 2.2, 1.5, { alpha: 'shrub_03_alpha' }]] },
-  coast: { name: '海岸', skies: ['spiaggia_di_mondello', 'fish_hoek_beach', 'umhlanga_sunrise'], grounds: ['coast_sand_01', 'aerial_beach_01'], relief: 0.07, stands: [['rock', 'rock_boulder_dry'], ['round', 'white_plaster_02'], ['square', 'oak_veneer_01']],
+  coast: { name: 'Coast', skies: ['spiaggia_di_mondello', 'fish_hoek_beach', 'umhlanga_sunrise'], grounds: ['coast_sand_01', 'aerial_beach_01'], relief: 0.07, stands: [['rock', 'rock_boulder_dry'], ['round', 'white_plaster_02'], ['square', 'oak_veneer_01']],
     props: [['boulder_01', 4, 0.5, 1.2, 0.35, 2.2, 1.35], ['boulder_01', 9, 0.06, 0.2, 0.05, 1.8, 2.4], ['dry_branches_medium_01', 4, 0.5, 0.9, 0.15, 1.6, 1.8], ['lambis_shell', 6, 0.1, 0.17, 0.05, 0.9, 2.2]] },
-  snow: { name: '雪地', skies: ['snowy_forest_path_01', 'snowy_park_01', 'snowy_hillside'], grounds: ['snow_02'], relief: 0.16, stands: [['rock', 'rock_boulder_dry'], ['wood'], ['round', 'concrete_floor_worn_001']],
+  snow: { name: 'Snow', skies: ['snowy_forest_path_01', 'snowy_park_01', 'snowy_hillside'], grounds: ['snow_02'], relief: 0.16, stands: [['rock', 'rock_boulder_dry'], ['wood'], ['round', 'concrete_floor_worn_001']],
     props: [['boulder_01', 5, 0.4, 1.1, 0.3, 2.2, 1.4], ['dry_branches_medium_01', 6, 0.5, 1, 0.15, 1.8, 1.7], ['boulder_01', 8, 0.06, 0.18, 0.05, 1.8, 2.4]] },
-  room: { name: '室內', skies: ['wooden_lounge', 'large_corridor', 'cayley_interior'], grounds: ['wood_floor', 'laminate_floor_02'], relief: 0, smooth: true, stands: [['round', 'concrete_floor_worn_001'], ['tier', 'white_plaster_02'], ['square', 'oak_veneer_01'], ['hex', 'wood_table_001']],
+  room: { name: 'Interior', skies: ['wooden_lounge', 'large_corridor', 'cayley_interior'], grounds: ['wood_floor', 'laminate_floor_02'], relief: 0, smooth: true, stands: [['round', 'concrete_floor_worn_001'], ['tier', 'white_plaster_02'], ['square', 'oak_veneer_01'], ['hex', 'wood_table_001']],
     props: [['potted_plant_02', 3, 0.8, 1.15, 0.3, 1.2, 1.5, POT]] },
 };
 const PALETTES = [
@@ -153,7 +153,7 @@ const PALETTES = [
     ['#d8e0cf', '#f6f5ec', '#ccd8c0', ['#8fa87a', '#f1ead6', '#d9a066', '#b7c8a4']],
     ['#ddd3ea', '#f7f3fb', '#d3c6e4', ['#a48cc9', '#f2e6f3', '#f0b6b0', '#c5b3de']],
     ['#2f3440', '#4a5162', '#2b303b', ['#5f6a82', '#c9a26a', '#3d4454', '#8892a8']]];
-export const themeNames = [...Object.entries(SCENES).map(([id, t]) => [id, t.name]), ['shapes', '幾何石膏']];
+export const themeNames = [...Object.entries(SCENES).map(([id, t]) => [id, t.name]), ['shapes', 'Geometric shapes']];
 
 // 種子決定的內容。sky 沒有 = 純色背景
 export function designOf(theme, seed) {
